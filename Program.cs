@@ -419,9 +419,8 @@ namespace IngameScript
             }
 
             double currentRange = (Target.Position - Me.CubeGrid.GetPosition()).Length();
-            double rangeError = currentRange - EngageRange;
 
-            // Targeting calculations...
+            // Targeting calculations for aim
             int timeDelta = (int)(TotalTime - LastTime);
             LastPos = TargetPos;
             var predictedPos =
@@ -450,72 +449,42 @@ namespace IngameScript
             Vector3D vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
             Vector3D vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
             Vector3D vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
+            Vector3D vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
             Vector3D vNmeRange2 = Target2.Position - Me.CubeGrid.GetPosition();
 
-            // Calculate orbital vector (perpendicular to target direction)
-            Vector3D vOrbital = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
-
-            // Account for thrust imbalance - prefer side thrust over rear thrust
-            Vector3D rightVector = ThrustDriver.ForwardBlock.WorldMatrix.Right;
-            Vector3D upVector = ThrustDriver.ForwardBlock.WorldMatrix.Up;
-            Vector3D forwardVector = ThrustDriver.ForwardBlock.WorldMatrix.Forward;
-
-            // Project orbital vector onto stronger thrust axes (sides/up vs rear)
-            double rightComponent = Vector3D.Dot(vOrbital, rightVector);
-            double upComponent = Vector3D.Dot(vOrbital, upVector);
-            double forwardComponent = Vector3D.Dot(vOrbital, forwardVector);
-
-            // Bias toward side/up movement (stronger thrusters) vs backward (weaker)
-            if (forwardComponent < 0) // Would require rear thrust
-            {
-                // Reduce rear thrust demand, increase side movement
-                vOrbital = Vector3D.Normalize(rightVector * rightComponent + upVector * upComponent);
-            }
-
-            Controllers1D[3].Load(EngageRange, currentRange);
+            // Use the ORIGINAL controllers exactly like the working version
+            Controllers1D[3].Load(EngageRange, vNmeRange.Length());
             Controllers1D[4].Load(0, Math.Exp(-vFndrange.Length() + MinFriendlyRange));
             Controllers1D[7].Load(EngageRange * 2, vNmeRange2.Length());
 
-            // Gentler forces to work with thrust limitations
-            double eForward = 2; // Reduced forward push
-            double eNmeRange = Controllers1D[3].Run() * 0.8; // Gentler range control
+            // Simple forces - like the original
+            double eForward = 5;
+            double eNmeRange = Controllers1D[3].Run();
             double eFndrange = Controllers1D[4].Run();
-            double eOrbital = 1.2; // Stronger orbital movement
+            double eEvade = 0.25;
             double eNmeRange2 = (Target.EntityId != Target2.EntityId) ? Controllers1D[7].Run() : 0;
 
             if (double.IsNaN(eNmeRange)) eNmeRange = 0;
             if (double.IsNaN(eFndrange)) eFndrange = 0;
             if (double.IsNaN(eNmeRange2)) eNmeRange2 = 0;
 
-            // Combine movement vectors - prioritize what the drone can actually do
+            // Original movement combination
             var moveDirection = Vector3D.Zero;
-
-            // Gentle forward momentum
             if (!double.IsNaN(vForward.X) && !vForward.IsZero())
                 moveDirection += Vector3D.Normalize(vForward) * eForward;
             else
-                moveDirection += forwardVector * eForward;
-
-            // Range control
-            if (!double.IsNaN(vNmeRange.X) && !vNmeRange.IsZero())
+                moveDirection += ThrustDriver.ForwardBlock.WorldMatrix.Forward * eForward;
+            if (!double.IsNaN(vNmeRange.X) && !vForward.IsZero())
                 moveDirection += Vector3D.Normalize(vNmeRange) * -eNmeRange;
-
-            // Obstacle avoidance
-            if (!double.IsNaN(vFndrange.X) && !vFndrange.IsZero())
+            if (!double.IsNaN(vFndrange.X) && !vForward.IsZero())
                 moveDirection += Vector3D.Normalize(vFndrange) * -eFndrange;
-
-            // Orbital movement (thrust-aware)
-            if (!double.IsNaN(vOrbital.X) && !vOrbital.IsZero())
-                moveDirection += vOrbital * eOrbital;
-
-            // Secondary target avoidance
-            if (!double.IsNaN(vNmeRange2.X) && !vNmeRange2.IsZero())
+            if (!double.IsNaN(vEvade.X) && !vForward.IsZero())
+                moveDirection += Vector3D.Normalize(vEvade) * eEvade;
+            if (!double.IsNaN(vNmeRange2.X) && !vForward.IsZero())
                 moveDirection += Vector3D.Normalize(vNmeRange2) * -eNmeRange2;
-
             moveDirection = Vector3D.Normalize(moveDirection);
 
-            // Reduce overall speed to account for thrust limitations
-            var motionVector = moveDirection * Speed * 0.7;
+            var motionVector = moveDirection * Speed;
             ThrustDriver.Load(motionVector);
 
             // Aiming
