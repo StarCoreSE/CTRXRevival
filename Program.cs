@@ -438,12 +438,34 @@ namespace IngameScript
 
             double currentRange = (Target.Position - Me.CubeGrid.GetPosition()).Length();
 
-            // Targeting calculations (keep existing logic)
+            // Targeting calculations with proper null checks
             int timeDelta = (int)(TotalTime - LastTime);
             LastPos = TargetPos;
-            var predictedPos =
-                MyWcApi.GetPredictedTargetPosition(MainWeapons.First(), Target.EntityId, MainWepMap.First().Value);
+
+            // Add safety checks for WC API call
+            Vector3D? predictedPos = null;
+            try
+            {
+                // Check if we have a valid weapon and target before calling WC API
+                if (MainWeapons.First() != null &&
+                    MainWeapons.First().IsFunctional &&
+                    Target.EntityId != 0 &&
+                    MainWepMap != null &&
+                    MainWepMap.Count > 0)
+                {
+                    predictedPos = MyWcApi.GetPredictedTargetPosition(MainWeapons.First(), Target.EntityId,
+                        MainWepMap.First().Value);
+                }
+            }
+            catch (Exception ex)
+            {
+                Echo($"WC API Error: {ex.Message}");
+                predictedPos = null;
+            }
+
+            // Use predicted position if valid, otherwise fall back to actual target position
             TargetPos = predictedPos ?? Target.Position;
+
             LastVel = TargetVel;
             TargetVel = (TargetPos - LastPos);
             LastAcc = TargetAcc;
@@ -521,7 +543,21 @@ namespace IngameScript
             var normal = Vector3D.Zero;
             GyroDriver.Load(tangent, normal);
 
-            if (StateTimer.Dn || !MyWcApi.IsWeaponReadyToFire(MainWeapons.First()))
+            // Add safety check for weapon ready state
+            bool weaponReady = false;
+            try
+            {
+                if (MainWeapons.First() != null && MainWeapons.First().IsFunctional)
+                {
+                    weaponReady = MyWcApi.IsWeaponReadyToFire(MainWeapons.First());
+                }
+            }
+            catch
+            {
+                weaponReady = false;
+            }
+
+            if (StateTimer.Dn || !weaponReady)
                 Navigation.Inc();
         }
 
@@ -805,20 +841,41 @@ namespace IngameScript
         {
             //Get a list of WC Weapons
             List<MyDefinitionId> tempWeapons = new List<MyDefinitionId>();
-            MainWepMap = new Dictionary<string, int>();
+            MainWepMap = new Dictionary<string, int>(); // Initialize here
             MyWcApi.GetAllCoreTurrets(tempWeapons);
             List<string> definitionSubIds = new List<string>();
             tempWeapons.ForEach(d => definitionSubIds.Add(d.SubtypeName));
+
             //GetMain fixed launchers
-            GridTerminalSystem.GetBlockGroupWithName("Main").GetBlocks(MainWeapons);
-            //GetMain Missile launchers
-            if (GridTerminalSystem.GetBlockGroupWithName("Miss") != null)
+            MainWeapons.Clear(); // Clear before adding
+            var mainGroup = GridTerminalSystem.GetBlockGroupWithName("Main");
+            if (mainGroup != null)
             {
-                GridTerminalSystem.GetBlockGroupWithName("Miss").GetBlocks(MissWeapons);
+                mainGroup.GetBlocks(MainWeapons);
+            }
+
+            //GetMain Missile launchers
+            MissWeapons.Clear(); // Clear before adding
+            var missGroup = GridTerminalSystem.GetBlockGroupWithName("Miss");
+            if (missGroup != null)
+            {
+                missGroup.GetBlocks(MissWeapons);
                 HasMissiles = true;
             }
 
-            MyWcApi.GetBlockWeaponMap(MainWeapons.First(), MainWepMap);
+            // Only try to get weapon map if we have weapons
+            if (MainWeapons.Count > 0 && MainWeapons.First() != null)
+            {
+                try
+                {
+                    MyWcApi.GetBlockWeaponMap(MainWeapons.First(), MainWepMap);
+                }
+                catch
+                {
+                    Echo("Failed to get weapon map");
+                    MainWepMap = new Dictionary<string, int>(); // Ensure it's not null
+                }
+            }
         }
 
         public void BasicConfig()
