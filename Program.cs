@@ -236,9 +236,21 @@ namespace IngameScript
             {
                 TotalTime++;
                 StateTimer.Tick(true);
-                Echo("Target : " + Target.Name);
-                Echo("Current Mode : " + Navigation.Name() + " " + StateTimer.Acc);
+
+                // Get the CURRENT WC AI focus, not the old target
+                MyDetectedEntityInfo currentWcFocus = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
+                if (currentWcFocus.EntityId != 0)
+                {
+                    Echo("WC AI Focus: " + currentWcFocus.Name);
+                }
+                else
+                {
+                    Echo("Target: " + Target.Name);
+                }
+
+                Echo("Current Mode: " + Navigation.Name() + " " + StateTimer.Acc);
                 Echo(MyShApi.GetShieldPercent().ToString());
+
                 if (HasWaypoint)
                 {
                     double distToWaypoint = (Waypoint - Me.CubeGrid.GetPosition()).Length();
@@ -256,7 +268,7 @@ namespace IngameScript
                 }
                 else if (Count == 2)
                 {
-                    Target = PickTarget();
+                    Target = PickTarget(); // This now respects WC AI focus first
                 }
                 else if (Count == 5)
                 {
@@ -313,56 +325,53 @@ namespace IngameScript
         {
             LocateObjectives();
 
-            double eForward, eNmeRange, eNmeRange2, eFndrange, eMaxCd, eEvade;
-            Vector3D vForward, vNmeRange, vNmeRange2, vFndrange, vMaxCd, vEvade;
-            vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
-            vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
-            vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
-            vMaxCd = Me.CubeGrid.GetPosition();
-            vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
-            vNmeRange2 = Target2.Position - Me.CubeGrid.GetPosition();
-            var centerDist = Me.CubeGrid.GetPosition();
+            Vector3D vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
+            Vector3D vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
+            Vector3D vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
 
-            Controllers1D[3].Load(LoiterRange, vNmeRange.Length());
+            // Use CONSISTENT range target - don't switch between Loiter and Engage
+            double targetRange = EngageRange; // Or LoiterRange - pick ONE and stick with it
+
+            // Simplified range control - primary goal
+            Controllers1D[3].Load(targetRange, vNmeRange.Length());
+            double rangeError = Controllers1D[3].Run();
+
+            // Friendly avoidance - secondary goal
             Controllers1D[4].Load(0, Math.Exp(-vFndrange.Length() + MinFriendlyRange));
-            Controllers1D[6].Load(0, Math.Exp(centerDist.Length()));
-            Controllers1D[7].Load(LoiterRange * 2, vNmeRange2.Length());
+            double avoidanceForce = Controllers1D[4].Run();
 
-            // Reduced forward thrust - prioritize range control over speed
-            eForward = Math.Max(0, (Speed - vForward.Length()) * 0.1); // Much gentler forward thrust
-            eNmeRange = Controllers1D[3].Run() * 1.5; // Increased range control priority
-            eFndrange = Controllers1D[4].Run();
-            eMaxCd = Controllers1D[6].Run();
-            if (Target.EntityId != Target2.EntityId)
-                eNmeRange2 = Controllers1D[7].Run();
-            else
-                eNmeRange2 = 0;
-            eEvade = 1.0; // Increased orbital movement for better positioning
-
-            if (double.IsNaN(eNmeRange))
-                eNmeRange = 0;
-            if (double.IsNaN(eFndrange))
-                eFndrange = 0;
-            if (double.IsNaN(eNmeRange2))
-                eNmeRange2 = 0;
-
+            // Keep the original movement structure but with better balance
             var moveDirection = Vector3D.Zero;
+
+            // Calculate all the forces like the original, but with better tuning
+            double eForward = Math.Max(0, (Speed - vForward.Length()) * 0.2); // Gentler forward thrust
+            double eNmeRange = rangeError * 1.0; // Reduced range control aggressiveness  
+            double eFndrange = avoidanceForce;
+            double eEvade = 0.5; // Much reduced orbital movement
+
+            if (double.IsNaN(eNmeRange)) eNmeRange = 0;
+            if (double.IsNaN(eFndrange)) eFndrange = 0;
+
+            // Apply forces using original logic (which was working)
             if (!Startup)
             {
                 if (!double.IsNaN(vForward.X) && !vForward.IsZero())
                     moveDirection += Vector3D.Normalize(vForward) * eForward;
                 else
                     moveDirection += ThrustDriver.ForwardBlock.WorldMatrix.Forward * eForward;
-                if (!double.IsNaN(vNmeRange.X) && !vForward.IsZero())
-                    moveDirection += Vector3D.Normalize(vNmeRange) * -eNmeRange;
-                if (!double.IsNaN(vFndrange.X) && !vForward.IsZero())
+
+                if (!double.IsNaN(vNmeRange.X) && !vNmeRange.IsZero())
+                    moveDirection += Vector3D.Normalize(vNmeRange) * -eNmeRange; // Keep original sign
+
+                if (!double.IsNaN(vFndrange.X) && !vFndrange.IsZero())
                     moveDirection += Vector3D.Normalize(vFndrange) * -eFndrange;
-                if (!double.IsNaN(vMaxCd.X) && !vForward.IsZero())
-                    moveDirection += Vector3D.Normalize(vMaxCd) * eMaxCd;
-                if (!double.IsNaN(vEvade.X) && !vForward.IsZero())
-                    moveDirection += Vector3D.Normalize(vEvade) * eEvade;
-                if (!double.IsNaN(vNmeRange2.X) && !vForward.IsZero())
-                    moveDirection += Vector3D.Normalize(vNmeRange2) * eNmeRange2;
+
+                if (!double.IsNaN(vNmeRange.X) && !vForward.IsZero())
+                {
+                    Vector3D vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
+                    moveDirection += vEvade * eEvade;
+                }
+
                 moveDirection = Vector3D.Normalize(moveDirection);
             }
             else
@@ -370,23 +379,33 @@ namespace IngameScript
                 moveDirection = ThrustDriver.ForwardBlock.WorldMatrix.Forward;
             }
 
-            // Reduce overall motion vector magnitude for smoother control
-            var motionVector = (moveDirection * Speed * 0.6); // Reduced from full Speed
+            // Normalize and apply speed limit
+            if (!moveDirection.IsZero())
+            {
+                moveDirection = Vector3D.Normalize(moveDirection);
+            }
+
+            // Reduced speed for better control
+            var motionVector = moveDirection * (Speed * 0.7); // Reduced from full speed
             ThrustDriver.Load(motionVector);
 
+            // Simplified orientation control
             Controllers1D[5].Load(0, (double)ThrustDriver.Error.Length());
             var oversteer = Controllers1D[5].Run();
-            var tangent = Vector3D.Zero;
-            if (ThrustDriver.ForwardBlock.GetShipSpeed() > Speed / 2)
-                Startup = false;
-            tangent += Vector3D.Normalize(vForward);
-            tangent += Vector3D.Normalize(-ThrustDriver.Error) * oversteer;
-            tangent = Vector3D.Normalize(tangent);
-            var normal = Vector3D.Cross(vForward, Target.Position - Me.CubeGrid.GetPosition());
-            normal = Vector3D.Normalize(normal);
-            if (!Startup)
-                GyroDriver.Load(tangent, normal);
 
+            var tangent = Vector3D.Zero;
+            if (ThrustDriver.ForwardBlock.GetShipSpeed() > Speed / 3) // Reduced startup threshold
+                Startup = false;
+
+            if (!Startup)
+            {
+                tangent = Vector3D.Normalize(vForward + Vector3D.Normalize(-ThrustDriver.Error) * oversteer);
+                var normal = Vector3D.Cross(vForward, Target.Position - Me.CubeGrid.GetPosition());
+                normal = Vector3D.Normalize(normal);
+                GyroDriver.Load(tangent, normal);
+            }
+
+            // State transition logic - simplified
             if ((StateTimer.Dn && !Target.IsEmpty()) ||
                 (!Target.IsEmpty() && ShootNScoot && MyWcApi.IsWeaponReadyToFire(MainWeapons.First())))
                 Navigation.Inc();
@@ -420,7 +439,7 @@ namespace IngameScript
 
             double currentRange = (Target.Position - Me.CubeGrid.GetPosition()).Length();
 
-            // Targeting calculations for aim
+            // Targeting calculations (keep existing logic)
             int timeDelta = (int)(TotalTime - LastTime);
             LastPos = TargetPos;
             var predictedPos =
@@ -445,49 +464,56 @@ namespace IngameScript
             Echo("TargetJrk: " + jerkLpfVector.Length().ToString("N3"));
             Echo($"Range: {currentRange:N0}m (Target: {EngageRange:N0}m)");
 
-            // Movement vectors
+            // CONSISTENT movement - use same logic as Travel() but with EngageRange
             Vector3D vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
             Vector3D vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
             Vector3D vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
-            Vector3D vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
-            Vector3D vNmeRange2 = Target2.Position - Me.CubeGrid.GetPosition();
 
-            // Use the ORIGINAL controllers exactly like the working version
+            // Same range control as Travel() - NO SWITCHING
             Controllers1D[3].Load(EngageRange, vNmeRange.Length());
-            Controllers1D[4].Load(0, Math.Exp(-vFndrange.Length() + MinFriendlyRange));
-            Controllers1D[7].Load(EngageRange * 2, vNmeRange2.Length());
+            double rangeError = Controllers1D[3].Run();
 
-            // Simple forces - like the original
-            double eForward = 5;
-            double eNmeRange = Controllers1D[3].Run();
-            double eFndrange = Controllers1D[4].Run();
-            double eEvade = 0.25;
-            double eNmeRange2 = (Target.EntityId != Target2.EntityId) ? Controllers1D[7].Run() : 0;
+            Controllers1D[4].Load(0, Math.Exp(-vFndrange.Length() + MinFriendlyRange));
+            double avoidanceForce = Controllers1D[4].Run();
+
+            // Use the same balanced movement as Travel()
+            Vector3D vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
+
+            var moveDirection = Vector3D.Zero;
+
+            double eForward = 3; // Reduced forward during aiming
+            double eNmeRange = rangeError * 0.8; // Slightly reduced range control during aiming
+            double eFndrange = avoidanceForce;
+            double eEvade = 0.3; // Gentle orbital during aiming
 
             if (double.IsNaN(eNmeRange)) eNmeRange = 0;
             if (double.IsNaN(eFndrange)) eFndrange = 0;
-            if (double.IsNaN(eNmeRange2)) eNmeRange2 = 0;
 
-            // Original movement combination
-            var moveDirection = Vector3D.Zero;
+            // Same structure as Travel() for consistency
             if (!double.IsNaN(vForward.X) && !vForward.IsZero())
                 moveDirection += Vector3D.Normalize(vForward) * eForward;
             else
                 moveDirection += ThrustDriver.ForwardBlock.WorldMatrix.Forward * eForward;
-            if (!double.IsNaN(vNmeRange.X) && !vForward.IsZero())
-                moveDirection += Vector3D.Normalize(vNmeRange) * -eNmeRange;
-            if (!double.IsNaN(vFndrange.X) && !vForward.IsZero())
-                moveDirection += Vector3D.Normalize(vFndrange) * -eFndrange;
-            if (!double.IsNaN(vEvade.X) && !vForward.IsZero())
-                moveDirection += Vector3D.Normalize(vEvade) * eEvade;
-            if (!double.IsNaN(vNmeRange2.X) && !vForward.IsZero())
-                moveDirection += Vector3D.Normalize(vNmeRange2) * -eNmeRange2;
-            moveDirection = Vector3D.Normalize(moveDirection);
 
-            var motionVector = moveDirection * Speed;
+            if (!double.IsNaN(vNmeRange.X) && !vNmeRange.IsZero())
+                moveDirection += Vector3D.Normalize(vNmeRange) * -eNmeRange;
+
+            if (!double.IsNaN(vFndrange.X) && !vFndrange.IsZero())
+                moveDirection += Vector3D.Normalize(vFndrange) * -eFndrange;
+
+            if (!double.IsNaN(vEvade.X) && !vForward.IsZero())
+                moveDirection += vEvade * eEvade;
+
+            if (!moveDirection.IsZero())
+            {
+                moveDirection = Vector3D.Normalize(moveDirection);
+            }
+
+            // Reduced speed for better control
+            var motionVector = (moveDirection * Speed * 0.7); // Reduced from full speed
             ThrustDriver.Load(motionVector);
 
-            // Aiming
+            // Aiming logic (keep existing)
             LeadPoint = Me.CubeGrid.GetPosition() - TargetPos;
             if (JerkComp != 0)
                 LeadPoint += Math.Pow(vNmeRange.Length() * JerkComp, 3) * (1 / 6) * jerkLpfVector;
@@ -541,6 +567,55 @@ namespace IngameScript
         {
             long lastId = Target.EntityId;
             MyDetectedEntityInfo defaultEnt = new MyDetectedEntityInfo();
+
+            // FIRST: Check if WeaponCore has an AI focus - this is GOD
+            MyDetectedEntityInfo wcFocus = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
+            if (wcFocus.EntityId != 0)
+            {
+                Echo($"Using WC AI Focus: {wcFocus.Name} (ID: {wcFocus.EntityId})");
+
+                // Reset PID controllers if target changed
+                if (wcFocus.EntityId != lastId)
+                    foreach (var controller in Controllers1D)
+                        controller.Reset();
+
+                return wcFocus; // WC AI focus is absolute priority
+            }
+
+            // SECOND: Check for priority target from communications
+            if (PriorityTarget != 0)
+            {
+                if (Threats.Count == 0)
+                {
+                    if (Obstacles.Count == 0)
+                        return defaultEnt;
+                    else
+                        return Obstacles.First();
+                }
+
+                temp?.Clear();
+                temp = new Dictionary<MyDetectedEntityInfo, float>();
+                MyWcApi.GetSortedThreats(MainWeapons.First(), temp);
+
+                // Look for the priority target in the threats list
+                foreach (var target in temp)
+                {
+                    if (target.Key.EntityId == PriorityTarget)
+                    {
+                        Echo($"Using Priority Target: {target.Key.Name} (ID: {target.Key.EntityId})");
+
+                        if (target.Key.EntityId != lastId)
+                            foreach (var controller in Controllers1D)
+                                controller.Reset();
+
+                        return target.Key;
+                    }
+                }
+            }
+
+            // THIRD: Fall back to automatic selection only if no WC focus and no priority
+            Echo("No WC AI Focus or Priority Target - using automatic selection");
+
             if (Threats.Count == 0)
                 if (Obstacles.Count == 0)
                     return defaultEnt;
@@ -565,44 +640,13 @@ namespace IngameScript
             }
 
             MyDetectedEntityInfo newTarget = Selector.SelectTarget();
-            foreach (var target in Threats)
-            {
-                if (target.EntityId == PriorityTarget)
-                    newTarget = target;
-            }
 
             if (newTarget.EntityId != lastId)
                 foreach (var controller in Controllers1D)
                     controller.Reset();
 
-            // ALL DYNAMIC RANGE CODE REMOVED
-
+            Echo($"Auto-selected target: {newTarget.Name} (ID: {newTarget.EntityId})");
             return newTarget;
-        }
-
-        public MyDetectedEntityInfo PickTarget2()
-        {
-            MyDetectedEntityInfo defaultEnt = new MyDetectedEntityInfo();
-            if (Threats.Count == 0)
-                if (Obstacles.Count == 0)
-                    return defaultEnt;
-                else
-                    return Obstacles.First();
-            temp?.Clear();
-            temp = new Dictionary<MyDetectedEntityInfo, float>();
-            MyWcApi.GetSortedThreats(MainWeapons.First(), temp);
-            MyDetectedEntityInfo closest = defaultEnt;
-            double closestDist = 1000000;
-            foreach (var target in temp)
-                if (target.Key.Relationship == MyRelationsBetweenPlayerAndBlock.Enemies)
-                    if ((target.Key.Position - Me.WorldMatrix.Translation).Length() < closestDist)
-                        if (target.Key.EntityId != Target.EntityId)
-                        {
-                            closestDist = (target.Key.Position - Me.WorldMatrix.Translation).Length();
-                            closest = target.Key;
-                        }
-
-            return closest;
         }
 
         Dictionary<MyDetectedEntityInfo, float> temp;
@@ -660,7 +704,8 @@ namespace IngameScript
         {
             if (Target.EntityId != 0)
             {
-                // MyWcApi.SetAiFocus(Me, Target.EntityId);
+                // Only set WC targets for weapons, don't override the AI focus
+                // The AI focus should already be set by the player/WC system
                 foreach (var weapon in MainWeapons)
                     MyWcApi.SetWeaponTarget(weapon, Target.EntityId);
                 foreach (var weapon in MissWeapons)
@@ -797,27 +842,27 @@ Ki=0
 Kd=1
 Clamp=1
 [Thrust]
-Kp=.1
+Kp=.15
 Ki=0
-Kd=.01
+Kd=.02
 Clamp=0
 [E1Range]
-Kp=.006
-Ki=0
-Kd=600
-Clamp=3
+Kp=.008
+Ki=.0001
+Kd=800
+Clamp=4
 [E2Range]
-Kp=.002
+Kp=.004
 Ki=0
-Kd=600
-Clamp=3
+Kd=400
+Clamp=2
 [F1Range]
 Kp=.001
 Ki=.00005
 Kd=50
 Clamp=1
 [Oversteer]
-Kp=.005
+Kp=.003
 Ki=0
 Kd=0
 Clamp=0
@@ -828,12 +873,12 @@ Kd=0
 Clamp=0
 [Settings]
 EngageRange=3500
-LoiterRange=3000
+LoiterRange=3500
 MinFriendlyRange=500
 Counter=0
 Channel=0
 WaypointRange=100
-Speed=350
+Speed=250
 Tolerance=5
 JerkComp=0.01
 ShootNScoot=1
@@ -842,10 +887,10 @@ Waypoint=
 RedirectTag=TargetRedirect
 AllowRedirect=True
 [Timing]
-Travel=10
-Lead=3
-Shoot=60
-FollowThrough=2
+Travel=15
+Lead=5
+Shoot=45
+FollowThrough=3
 [Priority]
 kExposure=0
 kSize=1
