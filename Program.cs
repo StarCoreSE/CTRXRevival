@@ -146,8 +146,7 @@ namespace IngameScript
             double kExposure = Ini.Get("Priority", "kExposure").ToDouble();
             double kSize = Ini.Get("Priority", "kSize").ToDouble();
             double kThreat = Ini.Get("Priority", "kThreat").ToDouble();
-            double kCd = Ini.Get("Priority", "kCd").ToDouble();
-            Selector = new MySelector(kExposure, kSize, kThreat, kCd, Waypoint, this);
+            Selector = new MySelector(kExposure, kSize, kThreat, Waypoint, this);
             Tolerance = Ini.Get("Settings", "Tolerance").ToDouble();
             ShootNScoot = Ini.Get("Settings", "ShootNScoot").ToBoolean();
             Ini.Clear();
@@ -894,8 +893,7 @@ FollowThrough=3
 [Priority]
 kExposure=0
 kSize=1
-kThreat=1
-kCd=1";
+kThreat=1";
         }
 
         public enum Mode
@@ -912,7 +910,6 @@ kCd=1";
             public double KExposure { get; private set; }
             public double KSize { get; private set; }
             public double KThreat { get; private set; }
-            public double KCd { get; private set; }
             Vector3D CoT = Vector3D.Zero;
             Vector3D ReferencePoint = Vector3D.Zero; // Changed from Center to ReferencePoint
 
@@ -921,13 +918,12 @@ kCd=1";
 
             MyGridProgram Program;
 
-            public MySelector(double kExposure, double kSize, double kThreat, double kCd, Vector3D referencePoint,
+            public MySelector(double kExposure, double kSize, double kThreat, Vector3D referencePoint,
                 MyGridProgram program)
             {
                 KExposure = kExposure;
                 KSize = kSize;
                 KThreat = kThreat;
-                KCd = kCd;
                 ReferencePoint = referencePoint;
                 Program = program;
             }
@@ -1019,7 +1015,7 @@ kCd=1";
                         Scale(minexposure, maxexposure, target.Item1) * KExposure +
                         Scale(minsize, maxsize, target.Item2) * KSize +
                         Scale(minthreat, maxthreat, target.Item3) * KThreat +
-                        Scale(mincd, maxcd, target.Item4) * KCd;
+                        Scale(mincd, maxcd, target.Item4);
                     //Program.Echo(target.Item5.Name + " : " + value);
                     if (value > bestValue)
                     {
