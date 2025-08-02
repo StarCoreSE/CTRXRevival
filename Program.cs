@@ -85,6 +85,9 @@ namespace IngameScript
         bool Startup = true;
         bool HasMissiles = false;
         ulong TotalTime = 0;
+        string RedirectTag = "TargetRedirect";
+        bool AllowRedirect = true;
+        IMyBroadcastListener RedirectListener;
 
         public Program()
         {
@@ -161,6 +164,10 @@ namespace IngameScript
                 RemoteControl, this);
             ThrustDriver = new MyThrustDriver(Controllers3D[0], GridTerminalSystem, RemoteControl, this);
             Comms = new DroneCommsObject(Channel, IGC);
+            RedirectTag = Ini.Get("Settings", "RedirectTag").ToString();
+            if (string.IsNullOrEmpty(RedirectTag)) RedirectTag = "TargetRedirect";
+            AllowRedirect = Ini.Get("Settings", "AllowRedirect").ToBoolean();
+            RedirectListener = IGC.RegisterBroadcastListener(RedirectTag);
             SetStateRing();
             GetWeapons();
             if (DynamicRetreat != 0)
@@ -754,11 +761,12 @@ namespace IngameScript
 
         public void CheckMessages()
         {
+            // Handle regular drone communications
             Comms.RecieveMessages();
-            foreach (var message in Comms.Messages)
+            foreach(var message in Comms.Messages)
             {
                 string messageType = message.Split(':')[0];
-                if (messageType.ToLower() == "Priority".ToLower())
+                if(messageType.ToLower() == "Priority".ToLower())
                 {
                     string name = message.Split(':')[1];
                     if (name == "0")
@@ -783,19 +791,25 @@ namespace IngameScript
                     if (a != 0)
                         EngageRange = a;
                 }
-                else if (messageType.ToLower() == "Waypoint".ToLower())
+                else if (messageType.ToLower() == "AllowRedirect".ToLower())
                 {
-                    string gpsString = message.Substring(9); // Remove "Waypoint:" prefix
-                    ParseGPS(gpsString);
-                }
-                else if (messageType.ToLower() == "ClearWaypoint".ToLower())
-                {
-                    HasWaypoint = false;
-                    Echo("Waypoint cleared");
+                    AllowRedirect = !AllowRedirect;
+                    Echo($"Allow Target Redirects: {AllowRedirect}");
                 }
             }
-
             Comms.ClearMessages();
+
+            // Handle target redirect messages
+            while (RedirectListener.HasPendingMessage)
+            {
+                MyIGCMessage redirectMsg = RedirectListener.AcceptMessage();
+                if (redirectMsg.Tag == RedirectTag && AllowRedirect)
+                {
+                    long targetId = (long)redirectMsg.Data;
+                    MyWcApi.SetAiFocus(Me, targetId);
+                    Echo($"Target redirected to: {targetId}");
+                }
+            }
         }
 
         public void ShootMissiles()
@@ -917,6 +931,8 @@ JerkComp=0.01
 ShootNScoot=1
 MissileTolerance=500
 Waypoint=
+RedirectTag=TargetRedirect
+AllowRedirect=True
 [Timing]
 Travel=10
 Lead=3
