@@ -35,8 +35,8 @@ namespace IngameScript
         /*
          * R e a d m e
          * -----------
-         * 
-         * In this file you can include any instructions or other comments you want to have injected onto the 
+         *
+         * In this file you can include any instructions or other comments you want to have injected onto the
          * top of your final script. You can safely delete this file if you do not want any such comments.
          */
 
@@ -86,7 +86,6 @@ namespace IngameScript
         ulong TotalTime = 0;
 
 
-
         public Program()
         {
             Runtime.UpdateFrequency = UpdateFrequency.Update1;
@@ -103,19 +102,21 @@ namespace IngameScript
             MyIniParseResult result;
             if (!Ini.TryParse(Me.CustomData, out result))
                 throw new Exception(result.ToString());
-            Controllers1D = new List<PID>(){
-        new PID(Ini, "Yaw", this),
-        new PID(Ini, "Pitch", this),
-        new PID(Ini, "Roll", this),
-        new PID(Ini, "E1Range", this),
-        new PID(Ini, "F1Range", this),
-        new PID(Ini, "Oversteer", this),
-        new PID(Ini, "MaxCd", this),
-        new PID(Ini, "E2Range", this)
-    };
-            Controllers3D = new List<PI3D>(){
-        new PI3D(Ini, "Thrust", this)
-    };
+            Controllers1D = new List<PID>()
+            {
+                new PID(Ini, "Yaw", this),
+                new PID(Ini, "Pitch", this),
+                new PID(Ini, "Roll", this),
+                new PID(Ini, "E1Range", this),
+                new PID(Ini, "F1Range", this),
+                new PID(Ini, "Oversteer", this),
+                new PID(Ini, "MaxCd", this),
+                new PID(Ini, "E2Range", this)
+            };
+            Controllers3D = new List<PI3D>()
+            {
+                new PI3D(Ini, "Thrust", this)
+            };
             EngageRange = Ini.Get("Settings", "EngageRange").ToDouble();
             LoiterRange = Ini.Get("Settings", "LoiterRange").ToDouble();
             TravelTime = Ini.Get("Timing", "Travel").ToInt32();
@@ -126,7 +127,8 @@ namespace IngameScript
             MinFriendlyRange = Ini.Get("Settings", "MinFriendlyRange").ToDouble();
             Counter = Ini.Get("Settings", "Counter").ToInt64();
             Channel = Ini.Get("Settings", "Channel").ToString();
-            Center = new Vector3D(Ini.Get("Center", "X").ToDouble(), Ini.Get("Center", "Y").ToDouble(), Ini.Get("Center", "Z").ToDouble());
+            Center = new Vector3D(Ini.Get("Center", "X").ToDouble(), Ini.Get("Center", "Y").ToDouble(),
+                Ini.Get("Center", "Z").ToDouble());
             MaxCd = Ini.Get("Settings", "MaxCd").ToDouble();
             Speed = Ini.Get("Settings", "Speed").ToDouble();
             JerkComp = Ini.Get("Settings", "JerkComp").ToDouble();
@@ -145,7 +147,8 @@ namespace IngameScript
             TempTermBlocks = new List<IMyTerminalBlock>();
             GridTerminalSystem.GetBlocksOfType<IMyRemoteControl>(TempTermBlocks);
             RemoteControl = TempTermBlocks.First() as IMyRemoteControl;
-            GyroDriver = new MyGyroDriver(Controllers1D[0], Controllers1D[1], Controllers1D[2], GridTerminalSystem, RemoteControl, this);
+            GyroDriver = new MyGyroDriver(Controllers1D[0], Controllers1D[1], Controllers1D[2], GridTerminalSystem,
+                RemoteControl, this);
             ThrustDriver = new MyThrustDriver(Controllers3D[0], GridTerminalSystem, RemoteControl, this);
             Comms = new DroneCommsObject(Channel, IGC);
             SetStateRing();
@@ -159,16 +162,24 @@ namespace IngameScript
 
         public void SetStateRing()
         {
-            Action TravelOSR = delegate () { StateTimer = new ThirdsTimer(TravelTime * 60); };
-            Action TravelOSF = delegate () { StateTimer.Reset(); };
-            Action LeadOSR = delegate () { StateTimer = new ThirdsTimer(LeadTime * 60); };
-            Action LeadOSF = delegate () { StateTimer.Reset(); };
-            Action ShootOSR = delegate () { StateTimer = new ThirdsTimer(ShootTime * 60); ShootOn = true; };
-            Action ShootOSF = delegate () { StateTimer.Reset(); ShootOn = false; };
-            Action FollowThroughOSR = delegate () { StateTimer = new ThirdsTimer(FollowThroughTime * 60); };
-            Action FollowThroughOSF = delegate () { StateTimer.Reset(); };
-            Action EvadeOSR = delegate () { StateTimer = new ThirdsTimer(EvadeTime * 60); };
-            Action EvadeOSF = delegate () { StateTimer.Reset(); };
+            Action TravelOSR = delegate() { StateTimer = new ThirdsTimer(TravelTime * 60); };
+            Action TravelOSF = delegate() { StateTimer.Reset(); };
+            Action LeadOSR = delegate() { StateTimer = new ThirdsTimer(LeadTime * 60); };
+            Action LeadOSF = delegate() { StateTimer.Reset(); };
+            Action ShootOSR = delegate()
+            {
+                StateTimer = new ThirdsTimer(ShootTime * 60);
+                ShootOn = true;
+            };
+            Action ShootOSF = delegate()
+            {
+                StateTimer.Reset();
+                ShootOn = false;
+            };
+            Action FollowThroughOSR = delegate() { StateTimer = new ThirdsTimer(FollowThroughTime * 60); };
+            Action FollowThroughOSF = delegate() { StateTimer.Reset(); };
+            Action EvadeOSR = delegate() { StateTimer = new ThirdsTimer(EvadeTime * 60); };
+            Action EvadeOSF = delegate() { StateTimer.Reset(); };
 
             Navigation.Add("Travel", TravelOSR, Travel, TravelOSF);
             Navigation.Add("Lead", LeadOSR, Lead, LeadOSF);
@@ -189,13 +200,34 @@ namespace IngameScript
                 Echo(MyShApi.GetShieldPercent().ToString());
                 if (DynamicRange != 0)
                     Echo("Dynamic Range: " + DynamicRangeVal.ToString("N3"));
-                if (Count % 3 == 0) { Navigation.Run(); }
-                else if (Count % 3 == 1) { ThrustDriver.Run(); GyroDriver.Run(); }
-                else if (Count == 2) { Target = PickTarget(); }
-                else if (Count == 5) { AssignTarget(); ShootMissiles(); }
-                else if (Count == 8) { CheckMessages(); }
+                if (Count % 3 == 0)
+                {
+                    Navigation.Run();
+                }
+                else if (Count % 3 == 1)
+                {
+                    ThrustDriver.Run();
+                    GyroDriver.Run();
+                }
+                else if (Count == 2)
+                {
+                    Target = PickTarget();
+                }
+                else if (Count == 5)
+                {
+                    AssignTarget();
+                    ShootMissiles();
+                }
+                else if (Count == 8)
+                {
+                    CheckMessages();
+                }
+
                 Count++;
-                if (Count >= 9) { Count = 0; }
+                if (Count >= 9)
+                {
+                    Count = 0;
+                }
             }
             else
             {
@@ -222,92 +254,97 @@ namespace IngameScript
                     Countdown = myRand.Next(1, 5);
                     RunPerm = true;
                 }
+
                 if (RunPerm && Countdown > 0 && !Run)
                 {
                     Countdown -= 1.0f / 60.0f;
                 }
-                else if (RunPerm && Countdown < 0 && !Run) { Run = true; }
+                else if (RunPerm && Countdown < 0 && !Run)
+                {
+                    Run = true;
+                }
             }
         }
 
-		public void Travel()
-		{
-			LocateObjectives();
-		
-			double eForward, eNmeRange, eNmeRange2, eFndrange, /*eMaxCd,*/ eEvade;
-			Vector3D vForward, vNmeRange, vNmeRange2, vFndrange, /*vMaxCd,*/ vEvade;
-			vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
-			vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
-			vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
-			// vMaxCd = Me.CubeGrid.GetPosition() - Center;
-			vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
-			vNmeRange2 = Target2.Position - Me.CubeGrid.GetPosition();
-			// var centerDist = Me.CubeGrid.GetPosition() - Center;
-		
-			Controllers1D[3].Load(LoiterRange, vNmeRange.Length());
-			Controllers1D[4].Load(0, Math.Exp(-vFndrange.Length() + MinFriendlyRange));
-			// Controllers1D[6].Load(0, Math.Exp(centerDist.Length() - MaxCd));
-			Controllers1D[7].Load(LoiterRange * 2, vNmeRange2.Length());
-		
-			eForward = 20;
-			eNmeRange = Controllers1D[3].Run();
-			eFndrange = Controllers1D[4].Run();
-			// eMaxCd = Controllers1D[6].Run();
-			if (Target.EntityId != Target2.EntityId)
-				eNmeRange2 = Controllers1D[7].Run();
-			else
-				eNmeRange2 = 0;
-			eEvade = .5;
-			if (double.IsNaN(eNmeRange))
-				eNmeRange = 0;
-			if (double.IsNaN(eFndrange))
-				eFndrange = 0;
-			if (double.IsNaN(eNmeRange2))
-				eNmeRange2 = 0;
-		
-			var moveDirection = Vector3D.Zero;
-			if (!Startup)
-			{
-				if (!double.IsNaN(vForward.X) && !vForward.IsZero())
-					moveDirection += Vector3D.Normalize(vForward) * eForward;
-				else
-					moveDirection += ThrustDriver.ForwardBlock.WorldMatrix.Forward * eForward;
-				if (!double.IsNaN(vNmeRange.X) && !vForward.IsZero())
-					moveDirection += Vector3D.Normalize(vNmeRange) * -eNmeRange;
-				if (!double.IsNaN(vFndrange.X) && !vForward.IsZero())
-					moveDirection += Vector3D.Normalize(vFndrange) * -eFndrange;
-				// if (!double.IsNaN(vMaxCd.X) && !vForward.IsZero())
-				//     moveDirection += Vector3D.Normalize(vMaxCd) * eMaxCd;
-				if (!double.IsNaN(vEvade.X) && !vForward.IsZero())
-					moveDirection += Vector3D.Normalize(vEvade) * eEvade;
-				if (!double.IsNaN(vNmeRange2.X) && !vForward.IsZero())
-					moveDirection += Vector3D.Normalize(vNmeRange2) * eNmeRange2;
-				moveDirection = Vector3D.Normalize(moveDirection);
-			}
-			else
-			{
-				moveDirection = ThrustDriver.ForwardBlock.WorldMatrix.Forward;
-			}
-		
-			var motionVector = (moveDirection * Speed);
-			ThrustDriver.Load(motionVector);
-		
-			Controllers1D[5].Load(0, (double)ThrustDriver.Error.Length());
-			var oversteer = Controllers1D[5].Run();
-			var tangent = Vector3D.Zero;
-			if (ThrustDriver.ForwardBlock.GetShipSpeed() > Speed / 2)
-				Startup = false;
-			tangent += Vector3D.Normalize(vForward);
-			tangent += Vector3D.Normalize(-ThrustDriver.Error) * oversteer;
-			tangent = Vector3D.Normalize(tangent);
-			var normal = Vector3D.Cross(vForward, Target.Position - Me.CubeGrid.GetPosition());
-			normal = Vector3D.Normalize(normal);
-			if (!Startup)
-				GyroDriver.Load(tangent, normal);
-		
-			if ((StateTimer.Dn && !Target.IsEmpty()) || (!Target.IsEmpty() && ShootNScoot && MyWcApi.IsWeaponReadyToFire(MainWeapons.First())))
-				Navigation.Inc();
-		}
+        public void Travel()
+        {
+            LocateObjectives();
+
+            double eForward, eNmeRange, eNmeRange2, eFndrange, /*eMaxCd,*/ eEvade;
+            Vector3D vForward, vNmeRange, vNmeRange2, vFndrange, /*vMaxCd,*/ vEvade;
+            vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
+            vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
+            vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
+            // vMaxCd = Me.CubeGrid.GetPosition() - Center;
+            vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
+            vNmeRange2 = Target2.Position - Me.CubeGrid.GetPosition();
+            // var centerDist = Me.CubeGrid.GetPosition() - Center;
+
+            Controllers1D[3].Load(LoiterRange, vNmeRange.Length());
+            Controllers1D[4].Load(0, Math.Exp(-vFndrange.Length() + MinFriendlyRange));
+            // Controllers1D[6].Load(0, Math.Exp(centerDist.Length() - MaxCd));
+            Controllers1D[7].Load(LoiterRange * 2, vNmeRange2.Length());
+
+            eForward = 20;
+            eNmeRange = Controllers1D[3].Run();
+            eFndrange = Controllers1D[4].Run();
+            // eMaxCd = Controllers1D[6].Run();
+            if (Target.EntityId != Target2.EntityId)
+                eNmeRange2 = Controllers1D[7].Run();
+            else
+                eNmeRange2 = 0;
+            eEvade = .5;
+            if (double.IsNaN(eNmeRange))
+                eNmeRange = 0;
+            if (double.IsNaN(eFndrange))
+                eFndrange = 0;
+            if (double.IsNaN(eNmeRange2))
+                eNmeRange2 = 0;
+
+            var moveDirection = Vector3D.Zero;
+            if (!Startup)
+            {
+                if (!double.IsNaN(vForward.X) && !vForward.IsZero())
+                    moveDirection += Vector3D.Normalize(vForward) * eForward;
+                else
+                    moveDirection += ThrustDriver.ForwardBlock.WorldMatrix.Forward * eForward;
+                if (!double.IsNaN(vNmeRange.X) && !vForward.IsZero())
+                    moveDirection += Vector3D.Normalize(vNmeRange) * -eNmeRange;
+                if (!double.IsNaN(vFndrange.X) && !vForward.IsZero())
+                    moveDirection += Vector3D.Normalize(vFndrange) * -eFndrange;
+                // if (!double.IsNaN(vMaxCd.X) && !vForward.IsZero())
+                //     moveDirection += Vector3D.Normalize(vMaxCd) * eMaxCd;
+                if (!double.IsNaN(vEvade.X) && !vForward.IsZero())
+                    moveDirection += Vector3D.Normalize(vEvade) * eEvade;
+                if (!double.IsNaN(vNmeRange2.X) && !vForward.IsZero())
+                    moveDirection += Vector3D.Normalize(vNmeRange2) * eNmeRange2;
+                moveDirection = Vector3D.Normalize(moveDirection);
+            }
+            else
+            {
+                moveDirection = ThrustDriver.ForwardBlock.WorldMatrix.Forward;
+            }
+
+            var motionVector = (moveDirection * Speed);
+            ThrustDriver.Load(motionVector);
+
+            Controllers1D[5].Load(0, (double)ThrustDriver.Error.Length());
+            var oversteer = Controllers1D[5].Run();
+            var tangent = Vector3D.Zero;
+            if (ThrustDriver.ForwardBlock.GetShipSpeed() > Speed / 2)
+                Startup = false;
+            tangent += Vector3D.Normalize(vForward);
+            tangent += Vector3D.Normalize(-ThrustDriver.Error) * oversteer;
+            tangent = Vector3D.Normalize(tangent);
+            var normal = Vector3D.Cross(vForward, Target.Position - Me.CubeGrid.GetPosition());
+            normal = Vector3D.Normalize(normal);
+            if (!Startup)
+                GyroDriver.Load(tangent, normal);
+
+            if ((StateTimer.Dn && !Target.IsEmpty()) ||
+                (!Target.IsEmpty() && ShootNScoot && MyWcApi.IsWeaponReadyToFire(MainWeapons.First())))
+                Navigation.Inc();
+        }
 
 
         Vector3D TargetPos = Vector3D.Zero;
@@ -319,10 +356,13 @@ namespace IngameScript
         Vector3D LastAcc = Vector3D.Zero;
         Vector3D LastJrk = Vector3D.Zero;
         Vector3D LeadPoint = Vector3D.Zero;
+
         ulong LastTime = 0;
+
         //double jrkLpf = 0;
         Vector3D jerkLpfVector = Vector3D.Zero;
         Queue<double> Lpf = new Queue<double>();
+
         public void Lead()
         {
             LocateObjectives();
@@ -331,7 +371,8 @@ namespace IngameScript
 
             int timeDelta = (int)(TotalTime - LastTime);
             LastPos = TargetPos;
-            TargetPos = MyWcApi.GetPredictedTargetPosition(MainWeapons.First(), Target.EntityId, MainWepMap.First().Value) ?? Vector3D.Zero;
+            TargetPos = MyWcApi.GetPredictedTargetPosition(MainWeapons.First(), Target.EntityId,
+                MainWepMap.First().Value) ?? Vector3D.Zero;
             LastVel = TargetVel;
             TargetVel = (TargetPos - LastPos);
             LastAcc = TargetAcc;
@@ -348,11 +389,13 @@ namespace IngameScript
                 accumulator += x;
                 jerkLpfVector += x;
             }
+
             if (Lpf.Count() > 0)
             {
                 //jrkLpf = accumulator / Lpf.Count();
                 jerkLpfVector = jerkLpfVector / Lpf.Count();
             }
+
             Echo("TargetJrk: " + jerkLpfVector.Length().ToString("N3"));
 
             double eForward, eNmeRange, eNmeRange2, eFndrange, eEvade, eLead;
@@ -361,7 +404,9 @@ namespace IngameScript
             vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
             vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
             vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
-            vLead = MyWcApi.GetPredictedTargetPosition(MainWeapons.First(), Target.EntityId, MainWepMap.First().Value) ?? vForward;
+            vLead =
+                MyWcApi.GetPredictedTargetPosition(MainWeapons.First(), Target.EntityId, MainWepMap.First().Value) ??
+                vForward;
             var centerDist = Me.CubeGrid.GetPosition() - Center;
             vNmeRange2 = Target2.Position - Me.CubeGrid.GetPosition();
 
@@ -405,7 +450,9 @@ namespace IngameScript
             var motionVector = (moveDirection * Speed);
             ThrustDriver.Load(motionVector);
 
-            LeadPoint = Me.CubeGrid.GetPosition() - (MyWcApi.GetPredictedTargetPosition(MainWeapons.First(), Target.EntityId, MainWepMap.First().Value) ?? vForward);
+            LeadPoint = Me.CubeGrid.GetPosition() -
+                        (MyWcApi.GetPredictedTargetPosition(MainWeapons.First(), Target.EntityId,
+                            MainWepMap.First().Value) ?? vForward);
             if (JerkComp != 0)
                 LeadPoint += Math.Pow(vNmeRange.Length() * JerkComp, 3) * (1 / 6) * jerkLpfVector;
 
@@ -503,82 +550,81 @@ namespace IngameScript
                 Navigation.Inc();
         }
 
-		public MyDetectedEntityInfo PickTarget()
-		{
-			long lastId = Target.EntityId;
-			MyDetectedEntityInfo defaultEnt = new MyDetectedEntityInfo();
-		
-			if (Threats == null || Threats.Count == 0)
-			{
-				if (Obstacles == null || Obstacles.Count == 0)
-					return defaultEnt;
-				else
-					return Obstacles.First();
-			}
-		
-			temp = new Dictionary<MyDetectedEntityInfo, float>();
-		
-			MyDetectedEntityInfo entityInfo = defaultEnt;
-			try
-			{
-				if (MyWcApi?._getAiFocus != null && Me?.CubeGrid != null)
-				{
-					entityInfo = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
-				}
-			}
-			catch
-			{
-				// leave entityInfo as defaultEnt
-			}
-		
-			if (!entityInfo.IsEmpty() && !temp.ContainsKey(entityInfo))
-			{
-				temp.Add(entityInfo, 1);
-			}
-		
-			Selector.GetCoT(temp);
-			Selector.GetValues(temp);
-		
-			double closestObstacle = 1000000;
-			foreach (var obstacle in Threats)
-			{
-				Vector3D dist = obstacle.Position - Me.CubeGrid.GetPosition();
-				if (dist.Length() < closestObstacle)
-				{
-					closestObstacle = dist.Length();
-					Obstacle = obstacle;
-				}
-			}
-		
-			MyDetectedEntityInfo newTarget = Selector.SelectTarget();
-		
-			foreach (var target in Threats)
-			{
-				if (target.EntityId == PriorityTarget)
-					newTarget = target;
-			}
-		
-			if (newTarget.EntityId != lastId && !newTarget.IsEmpty())
-			{
-				Target = newTarget;
-				foreach (var controller in Controllers1D)
-					controller.Reset();
-			}
+        public MyDetectedEntityInfo PickTarget()
+        {
+            long lastId = Target.EntityId;
+            MyDetectedEntityInfo defaultEnt = new MyDetectedEntityInfo();
+
+            if (Threats == null || Threats.Count == 0)
+            {
+                if (Obstacles == null || Obstacles.Count == 0)
+                    return defaultEnt;
+                else
+                    return Obstacles.First();
+            }
+
+            temp = new Dictionary<MyDetectedEntityInfo, float>();
+
+            MyDetectedEntityInfo entityInfo = defaultEnt;
+            try
+            {
+                if (MyWcApi?._getAiFocus != null && Me?.CubeGrid != null)
+                {
+                    entityInfo = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
+                }
+            }
+            catch
+            {
+                // leave entityInfo as defaultEnt
+            }
+
+            if (!entityInfo.IsEmpty() && !temp.ContainsKey(entityInfo))
+            {
+                temp.Add(entityInfo, 1);
+            }
+
+            Selector.GetCoT(temp);
+            Selector.GetValues(temp);
+
+            double closestObstacle = 1000000;
+            foreach (var obstacle in Threats)
+            {
+                Vector3D dist = obstacle.Position - Me.CubeGrid.GetPosition();
+                if (dist.Length() < closestObstacle)
+                {
+                    closestObstacle = dist.Length();
+                    Obstacle = obstacle;
+                }
+            }
+
+            MyDetectedEntityInfo newTarget = Selector.SelectTarget();
+
+            foreach (var target in Threats)
+            {
+                if (target.EntityId == PriorityTarget)
+                    newTarget = target;
+            }
+
+            if (newTarget.EntityId != lastId && !newTarget.IsEmpty())
+            {
+                Target = newTarget;
+                foreach (var controller in Controllers1D)
+                    controller.Reset();
+            }
 
 
-		
-			var shieldBlock = GridTerminalSystem.GetBlockWithName("[A] Shield Controller");
-			if (shieldBlock == null || !shieldBlock.IsFunctional)
-				DynamicRetreat = 0;
-		
-			if (DynamicRange != 0)
-				DynamicRangeVal = newTarget.BoundingBox.Extents.Length() * DynamicRange;
-		
-			if (DynamicRetreat != 0 && DynamicRange != 0 && MyShApi.GetShieldPercent() != -1)
-				DynamicRangeVal *= (2.0 - MyShApi.GetShieldPercent() / 100.0);
-		
-			return newTarget;
-		}
+            var shieldBlock = GridTerminalSystem.GetBlockWithName("[A] Shield Controller");
+            if (shieldBlock == null || !shieldBlock.IsFunctional)
+                DynamicRetreat = 0;
+
+            if (DynamicRange != 0)
+                DynamicRangeVal = newTarget.BoundingBox.Extents.Length() * DynamicRange;
+
+            if (DynamicRetreat != 0 && DynamicRange != 0 && MyShApi.GetShieldPercent() != -1)
+                DynamicRangeVal *= (2.0 - MyShApi.GetShieldPercent() / 100.0);
+
+            return newTarget;
+        }
 
 
         public MyDetectedEntityInfo PickTarget2()
@@ -602,19 +648,21 @@ namespace IngameScript
                             closestDist = (target.Key.Position - Me.WorldMatrix.Translation).Length();
                             closest = target.Key;
                         }
+
             return closest;
         }
 
         Dictionary<MyDetectedEntityInfo, float> temp;
+
         public bool LocateObjectives()
         {
             bool found = false;
             temp?.Clear();
             temp = new Dictionary<MyDetectedEntityInfo, float>();
             //check if the main gun still exists
-         /*   foreach (var weapon in MainWeapons)
-                if (!weapon.IsFunctional)
-                    MainWeapons.Remove(weapon); */
+            /*   foreach (var weapon in MainWeapons)
+                   if (!weapon.IsFunctional)
+                       MainWeapons.Remove(weapon); */
             MyWcApi.GetSortedThreats(MainWeapons.First(), temp);
             Threats?.Clear();
             Obstacles?.Clear();
@@ -622,15 +670,18 @@ namespace IngameScript
             Obstacles = new List<MyDetectedEntityInfo>();
             foreach (var ent in temp)
             {
-                if (ent.Key.Relationship == MyRelationsBetweenPlayerAndBlock.Enemies && ent.Key.Type == MyDetectedEntityType.LargeGrid)
+                if (ent.Key.Relationship == MyRelationsBetweenPlayerAndBlock.Enemies &&
+                    ent.Key.Type == MyDetectedEntityType.LargeGrid)
                     Threats.Add(ent.Key);
-                else if (ent.Key.Relationship != MyRelationsBetweenPlayerAndBlock.Enemies && ent.Key.Type == MyDetectedEntityType.LargeGrid)
+                else if (ent.Key.Relationship != MyRelationsBetweenPlayerAndBlock.Enemies &&
+                         ent.Key.Type == MyDetectedEntityType.LargeGrid)
                     Obstacles.Add(ent.Key);
                 if (ent.Key.EntityId == Target.EntityId)
                     Target = ent.Key;
                 else if (ent.Key.EntityId == Obstacle.EntityId)
                     Obstacle = ent.Key;
             }
+
             return found;
         }
 
@@ -686,6 +737,7 @@ namespace IngameScript
                         EngageRange = a;
                 }
             }
+
             Comms.ClearMessages();
         }
 
@@ -740,6 +792,7 @@ namespace IngameScript
                 GridTerminalSystem.GetBlockGroupWithName("Miss").GetBlocks(MissWeapons);
                 HasMissiles = true;
             }
+
             MyWcApi.GetBlockWeaponMap(MainWeapons.First(), MainWepMap);
         }
 
@@ -822,8 +875,8 @@ kSize=1
 kThreat=1
 kCd=1";
         }
-
     }
+
     public enum Mode
     {
         Lead,
@@ -842,10 +895,14 @@ kCd=1";
         public double KCd { get; private set; }
         Vector3D CoT = Vector3D.Zero;
         Vector3D Center = Vector3D.Zero;
-        List<MyTuple<double, double, double, double, MyDetectedEntityInfo>> vals = new List<MyTuple<double, double, double, double, MyDetectedEntityInfo>>();
+
+        List<MyTuple<double, double, double, double, MyDetectedEntityInfo>> vals =
+            new List<MyTuple<double, double, double, double, MyDetectedEntityInfo>>();
+
         MyGridProgram Program;
 
-        public MySelector(double kExposure, double kSize, double kThreat, double kCd, Vector3D center, MyGridProgram program)
+        public MySelector(double kExposure, double kSize, double kThreat, double kCd, Vector3D center,
+            MyGridProgram program)
         {
             KExposure = kExposure;
             KSize = kSize;
@@ -886,7 +943,8 @@ kCd=1";
                     size = target.Key.BoundingBox.Volume;
                     threat = target.Value;
                     cd = (target.Key.Position - Center).Length();
-                    vals.Add(new MyTuple<double, double, double, double, MyDetectedEntityInfo>(exposure, size, threat, cd, target.Key));
+                    vals.Add(new MyTuple<double, double, double, double, MyDetectedEntityInfo>(exposure, size, threat,
+                        cd, target.Key));
                 }
             }
         }
@@ -901,10 +959,14 @@ kCd=1";
             {
                 if (first)
                 {
-                    maxexposure = target.Item1; minexposure = target.Item1;
-                    maxsize = target.Item2; minsize = target.Item2;
-                    maxthreat = target.Item3; minthreat = target.Item3;
-                    maxcd = target.Item4; mincd = target.Item4;
+                    maxexposure = target.Item1;
+                    minexposure = target.Item1;
+                    maxsize = target.Item2;
+                    minsize = target.Item2;
+                    maxthreat = target.Item3;
+                    minthreat = target.Item3;
+                    maxcd = target.Item4;
+                    mincd = target.Item4;
                     first = false;
                 }
                 else
@@ -928,6 +990,7 @@ kCd=1";
                         mincd = target.Item4;
                 }
             }
+
             double bestValue = -1;
             MyDetectedEntityInfo bestTarget = new MyDetectedEntityInfo();
             foreach (var target in vals)
@@ -944,10 +1007,9 @@ kCd=1";
                     bestTarget = target.Item5;
                 }
             }
+
             return bestTarget;
         }
-
-
     }
 
     public class ThirdsTimer
@@ -966,13 +1028,35 @@ kCd=1";
 
         public bool Tick(bool enabled)
         {
-            if (enabled) { Acc++; TT = true; Dn = false; En = true; }
-            else { Acc = 0; TT = false; Dn = false; En = false; }
-            if (Acc >= Pre) { Dn = true; TT = false; }
+            if (enabled)
+            {
+                Acc++;
+                TT = true;
+                Dn = false;
+                En = true;
+            }
+            else
+            {
+                Acc = 0;
+                TT = false;
+                Dn = false;
+                En = false;
+            }
+
+            if (Acc >= Pre)
+            {
+                Dn = true;
+                TT = false;
+            }
+
             return Dn;
         }
 
-        public void Reset() { Acc = 0; Dn = false; }
+        public void Reset()
+        {
+            Acc = 0;
+            Dn = false;
+        }
     }
 
     public class StateRing
@@ -981,18 +1065,21 @@ kCd=1";
         public Dictionary<int, string> ActionNames { get; private set; }
         Dictionary<int, MyTuple<Action, Action, Action>> Actions;
         int total = 0;
+
         public StateRing()
         {
             ActionNames = new Dictionary<int, string>();
             Actions = new Dictionary<int, MyTuple<Action, Action, Action>>();
             State = 0;
         }
+
         public void Add(string name, Action setup, Action action, Action breakDown)
         {
             Actions.Add(total, new MyTuple<Action, Action, Action>(setup, action, breakDown));
             ActionNames.Add(total, name);
             total++;
         }
+
         public void Inc()
         {
             Actions[State].Item3?.Invoke();
@@ -1001,17 +1088,27 @@ kCd=1";
                 State = 0;
             Actions[State].Item1?.Invoke();
         }
+
         public void Run()
         {
             Actions[State].Item2?.Invoke();
         }
+
         public void Run(string name)
         {
             var nameCode = ActionNames.Where(x => x.Value == name).First().Key;
             Actions[nameCode].Item2?.Invoke();
         }
-        public void Start() { Actions[State].Item1?.Invoke(); }
-        public string Name() { return ActionNames[State]; }
+
+        public void Start()
+        {
+            Actions[State].Item1?.Invoke();
+        }
+
+        public string Name()
+        {
+            return ActionNames[State];
+        }
     }
 
     public class DroneCommsObject
@@ -1020,7 +1117,11 @@ kCd=1";
         string _broadcastTag = "";
         public List<string> Messages = new List<string>();
 
-        public DroneCommsObject(string broadcastTag, IMyIntergridCommunicationSystem IGC) { _broadcastTag = broadcastTag; _IGC = IGC; }
+        public DroneCommsObject(string broadcastTag, IMyIntergridCommunicationSystem IGC)
+        {
+            _broadcastTag = broadcastTag;
+            _IGC = IGC;
+        }
 
         public string RecieveMessages()
         {
@@ -1033,15 +1134,26 @@ kCd=1";
             {
                 MyIGCMessage myIGCMessage = _myBroadcastListener.AcceptMessage();
                 if (myIGCMessage.Tag == _broadcastTag)
-                { // This is our tag
+                {
+                    // This is our tag
                     if (myIGCMessage.Data is string)
                     {
-                        if (myIGCMessage.Data.ToString() != "") { Messages.Add(myIGCMessage.Data.ToString()); }
+                        if (myIGCMessage.Data.ToString() != "")
+                        {
+                            Messages.Add(myIGCMessage.Data.ToString());
+                        }
                     }
                 }
             }
-            if (Messages.Count > 0) { return Messages.First(); }
-            else { return ""; }
+
+            if (Messages.Count > 0)
+            {
+                return Messages.First();
+            }
+            else
+            {
+                return "";
+            }
         }
 
         public void SendMessage(string _message)
@@ -1067,7 +1179,8 @@ kCd=1";
         public Vector3D Error { get; private set; }
         MyGridProgram Program;
 
-        internal MyThrustDriver(PI3D thrust, IMyGridTerminalSystem gts, IMyRemoteControl forwardBlock, MyGridProgram program)
+        internal MyThrustDriver(PI3D thrust, IMyGridTerminalSystem gts, IMyRemoteControl forwardBlock,
+            MyGridProgram program)
         {
             Thrust = thrust;
             gts.GetBlocksOfType(Thrusters);
@@ -1106,7 +1219,9 @@ kCd=1";
         List<IMyGyro> Gyros = new List<IMyGyro>();
         IMyTerminalBlock ForwardBlock;
         MyGridProgram Program;
-        public MyGyroDriver(PID yaw, PID pitch, PID roll, IMyGridTerminalSystem gts, IMyRemoteControl forwardBlock, MyGridProgram program)
+
+        public MyGyroDriver(PID yaw, PID pitch, PID roll, IMyGridTerminalSystem gts, IMyRemoteControl forwardBlock,
+            MyGridProgram program)
         {
             Pitch = pitch;
             Yaw = yaw;
@@ -1121,13 +1236,14 @@ kCd=1";
             /*Whip's ApplyGyroOverride - Last modified: 2020/08/27
                         Takes pitch, yaw, and roll speeds relative to the gyro's backwards
                         ass rotation axes.
-                        Modified by Velcro*/// X : Pitch, Y : Yaw, Z : Roll
+                        Modified by Velcro*/ // X : Pitch, Y : Yaw, Z : Roll
             rotationVec.X = -rotationVec.X;
             var _rotationVec = rotationVec; //because keen does some weird stuff with signs
             var relativeRotationVec = Vector3D.TransformNormal(_rotationVec, ForwardBlock.WorldMatrix);
             foreach (var thisGyro in Gyros)
             {
-                var transformedRotationVec = Vector3D.TransformNormal(relativeRotationVec, Matrix.Transpose(thisGyro.WorldMatrix));
+                var transformedRotationVec =
+                    Vector3D.TransformNormal(relativeRotationVec, Matrix.Transpose(thisGyro.WorldMatrix));
                 thisGyro.Pitch = (float)transformedRotationVec.X;
                 thisGyro.Yaw = (float)transformedRotationVec.Y;
                 thisGyro.Roll = (float)transformedRotationVec.Z;
@@ -1139,8 +1255,10 @@ kCd=1";
         {
             Vector3D biTangentVector = Vector3D.Cross(tangentVector, nearNormalVector);
             var _normalVector = Vector3D.Cross(tangentVector, biTangentVector);
-            Vector3D transformedTangent = Vector3D.TransformNormal(tangentVector, MatrixD.Transpose(ForwardBlock.WorldMatrix));
-            Vector3D transformedNormal = Vector3D.TransformNormal(_normalVector, MatrixD.Transpose(ForwardBlock.WorldMatrix));
+            Vector3D transformedTangent =
+                Vector3D.TransformNormal(tangentVector, MatrixD.Transpose(ForwardBlock.WorldMatrix));
+            Vector3D transformedNormal =
+                Vector3D.TransformNormal(_normalVector, MatrixD.Transpose(ForwardBlock.WorldMatrix));
 
             /*double pitchError = Math.Asin(transformedTangent.Y);
                 double yawError =  Math.Asin(transformedTangent.X);
@@ -1216,6 +1334,7 @@ kCd=1";
                 acc = (NegClamp - Cv) / Ki;
                 return Cv + acc * Ki;
             }
+
             acc += error;
             ac2 += acc;
             if (double.IsInfinity(acc) || double.IsNaN(acc))
@@ -1282,7 +1401,10 @@ kCd=1";
         private Action<ICollection<MyDefinitionId>> _getCoreStaticLaunchers;
         private Action<ICollection<MyDefinitionId>> _getCoreTurrets;
         private Func<Sandbox.ModAPI.Ingame.IMyTerminalBlock, IDictionary<string, int>, bool> _getBlockWeaponMap;
-        private Action<Sandbox.ModAPI.Ingame.IMyTerminalBlock, IDictionary<MyDetectedEntityInfo, float>> _getSortedThreats;
+
+        private Action<Sandbox.ModAPI.Ingame.IMyTerminalBlock, IDictionary<MyDetectedEntityInfo, float>>
+            _getSortedThreats;
+
         private Func<Sandbox.ModAPI.Ingame.IMyTerminalBlock, long, int, bool> _setAiFocus;
         private Action<Sandbox.ModAPI.Ingame.IMyTerminalBlock, long, int> _setWeaponTarget;
         private Action<Sandbox.ModAPI.Ingame.IMyTerminalBlock, bool, int> _fireWeaponOnce;
@@ -1319,7 +1441,8 @@ kCd=1";
             return true;
         }
 
-        private void AssignMethod<T>(IReadOnlyDictionary<string, Delegate> delegates, string name, ref T field) where T : class
+        private void AssignMethod<T>(IReadOnlyDictionary<string, Delegate> delegates, string name, ref T field)
+            where T : class
         {
             if (delegates == null)
             {
@@ -1344,10 +1467,12 @@ kCd=1";
 
         public void GetAllCoreTurrets(ICollection<MyDefinitionId> collection) => _getCoreTurrets?.Invoke(collection);
 
-        public bool GetBlockWeaponMap(Sandbox.ModAPI.Ingame.IMyTerminalBlock weaponBlock, IDictionary<string, int> collection) =>
+        public bool GetBlockWeaponMap(Sandbox.ModAPI.Ingame.IMyTerminalBlock weaponBlock,
+            IDictionary<string, int> collection) =>
             _getBlockWeaponMap?.Invoke(weaponBlock, collection) ?? false;
 
-        public void GetSortedThreats(Sandbox.ModAPI.Ingame.IMyTerminalBlock pBlock, IDictionary<MyDetectedEntityInfo, float> collection) =>
+        public void GetSortedThreats(Sandbox.ModAPI.Ingame.IMyTerminalBlock pBlock,
+            IDictionary<MyDetectedEntityInfo, float> collection) =>
             _getSortedThreats?.Invoke(pBlock, collection);
 
         public bool SetAiFocus(Sandbox.ModAPI.Ingame.IMyTerminalBlock pBlock, long target, int priority = 0) =>
@@ -1356,47 +1481,50 @@ kCd=1";
         public void SetWeaponTarget(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, long target, int weaponId = 0) =>
             _setWeaponTarget?.Invoke(weapon, target, weaponId);
 
-        public void FireWeaponOnce(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, bool allWeapons = true, int weaponId = 0) =>
+        public void FireWeaponOnce(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, bool allWeapons = true,
+            int weaponId = 0) =>
             _fireWeaponOnce?.Invoke(weapon, allWeapons, weaponId);
 
-        public void ToggleWeaponFire(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, bool on, bool allWeapons, int weaponId = 0) =>
+        public void ToggleWeaponFire(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, bool on, bool allWeapons,
+            int weaponId = 0) =>
             _toggleWeaponFire?.Invoke(weapon, on, allWeapons, weaponId);
 
-        public bool IsWeaponReadyToFire(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, int weaponId = 0, bool anyWeaponReady = true,
+        public bool IsWeaponReadyToFire(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, int weaponId = 0,
+            bool anyWeaponReady = true,
             bool shootReady = false) =>
             _isWeaponReadyToFire?.Invoke(weapon, weaponId, anyWeaponReady, shootReady) ?? false;
 
         public bool CanShootTarget(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, long targetEnt, int weaponId) =>
             _canShootTarget?.Invoke(weapon, targetEnt, weaponId) ?? false;
 
-        public Vector3D? GetPredictedTargetPosition(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, long targetEnt, int weaponId) =>
+        public Vector3D? GetPredictedTargetPosition(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, long targetEnt,
+            int weaponId) =>
             _getPredictedTargetPos?.Invoke(weapon, targetEnt, weaponId) ?? null;
     }
 
 
-internal class ShPbApi
-{
-    private IMyTerminalBlock _block;
-    private IMyTerminalBlock _shieldBlock;
-
-    public void SetActiveShield(IMyTerminalBlock block) => _shieldBlock = block;
-
-    public ShPbApi(IMyTerminalBlock block)
+    internal class ShPbApi
     {
-        _block = block;
-        // Simple constructor - no API initialization needed
-    }
+        private IMyTerminalBlock _block;
+        private IMyTerminalBlock _shieldBlock;
 
-    public float GetShieldPercent() 
-    {
-        // Return -1 to indicate no shields available
-        // This makes the script work without shields
-        return -1;
-    }
+        public void SetActiveShield(IMyTerminalBlock block) => _shieldBlock = block;
 
-    public IMyTerminalBlock GetShieldBlock(IMyEntity entity) => null;
-    
-    public bool IsShieldBlock() => false;
+        public ShPbApi(IMyTerminalBlock block)
+        {
+            _block = block;
+            // Simple constructor - no API initialization needed
+        }
 
+        public float GetShieldPercent()
+        {
+            // Return -1 to indicate no shields available
+            // This makes the script work without shields
+            return -1;
+        }
+
+        public IMyTerminalBlock GetShieldBlock(IMyEntity entity) => null;
+
+        public bool IsShieldBlock() => false;
     }
 }
