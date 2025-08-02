@@ -58,10 +58,11 @@ namespace IngameScript
         List<MyDetectedEntityInfo> Threats, Obstacles;
         MyDetectedEntityInfo Target, Target2, Obstacle;
         Dictionary<string, int> MainWepMap;
-        Vector3D Center;
+        Vector3D Waypoint = Vector3D.Zero;  // Changed from Center to Waypoint
+        bool HasWaypoint = false;           // Track if waypoint is set
         double EngageRange;
         double LoiterRange;
-        double MaxCd;
+        double WaypointRange = 100;         // Distance to consider waypoint "reached"
         double MinFriendlyRange = 1000;
         double Speed = 80;
         double Tolerance = .01;
@@ -84,7 +85,6 @@ namespace IngameScript
         bool Startup = true;
         bool HasMissiles = false;
         ulong TotalTime = 0;
-
 
         public Program()
         {
@@ -110,7 +110,7 @@ namespace IngameScript
                 new PID(Ini, "E1Range", this),
                 new PID(Ini, "F1Range", this),
                 new PID(Ini, "Oversteer", this),
-                new PID(Ini, "MaxCd", this),
+                new PID(Ini, "WaypointRange", this),  // Renamed from MaxCd
                 new PID(Ini, "E2Range", this)
             };
             Controllers3D = new List<PI3D>()
@@ -127,9 +127,19 @@ namespace IngameScript
             MinFriendlyRange = Ini.Get("Settings", "MinFriendlyRange").ToDouble();
             Counter = Ini.Get("Settings", "Counter").ToInt64();
             Channel = Ini.Get("Settings", "Channel").ToString();
-            Center = new Vector3D(Ini.Get("Center", "X").ToDouble(), Ini.Get("Center", "Y").ToDouble(),
-                Ini.Get("Center", "Z").ToDouble());
-            MaxCd = Ini.Get("Settings", "MaxCd").ToDouble();
+            
+            // Parse GPS waypoint if provided
+            string gpsString = Ini.Get("Settings", "Waypoint").ToString();
+            if (!string.IsNullOrEmpty(gpsString))
+            {
+                ParseGPS(gpsString);
+            }
+            else
+            {
+                HasWaypoint = false;
+            }
+            
+            WaypointRange = Ini.Get("Settings", "WaypointRange").ToDouble();
             Speed = Ini.Get("Settings", "Speed").ToDouble();
             JerkComp = Ini.Get("Settings", "JerkComp").ToDouble();
             DynamicRange = Ini.Get("Settings", "DynamicRange").ToDouble();
@@ -139,7 +149,7 @@ namespace IngameScript
             double kSize = Ini.Get("Priority", "kSize").ToDouble();
             double kThreat = Ini.Get("Priority", "kThreat").ToDouble();
             double kCd = Ini.Get("Priority", "kCd").ToDouble();
-            Selector = new MySelector(kExposure, kSize, kThreat, kCd, Center, this);
+            Selector = new MySelector(kExposure, kSize, kThreat, kCd, Waypoint, this);
             Tolerance = Ini.Get("Settings", "Tolerance").ToDouble();
             ShootNScoot = Ini.Get("Settings", "ShootNScoot").ToBoolean();
             Ini.Clear();
@@ -157,6 +167,35 @@ namespace IngameScript
             {
                 var shieldsController = GridTerminalSystem.GetBlockWithName("[A] Shield Controller");
                 MyShApi.SetActiveShield(shieldsController);
+            }
+        }
+
+        // GPS parsing method
+        public void ParseGPS(string gpsString)
+        {
+            try
+            {
+                // GPS format: GPS:Name:X:Y:Z:#Color:
+                string[] parts = gpsString.Split(':');
+                if (parts.Length >= 5)
+                {
+                    double x = double.Parse(parts[2]);
+                    double y = double.Parse(parts[3]);
+                    double z = double.Parse(parts[4]);
+                    Waypoint = new Vector3D(x, y, z);
+                    HasWaypoint = true;
+                    Echo($"Waypoint set to: {Waypoint}");
+                }
+                else
+                {
+                    HasWaypoint = false;
+                    Echo("Invalid GPS format");
+                }
+            }
+            catch
+            {
+                HasWaypoint = false;
+                Echo("Failed to parse GPS coordinates");
             }
         }
 
@@ -191,6 +230,13 @@ namespace IngameScript
 
         public void Main(string argument, UpdateType updateSource)
         {
+            // Handle GPS argument input
+            if (!string.IsNullOrEmpty(argument) && argument.StartsWith("GPS:"))
+            {
+                ParseGPS(argument);
+                return;
+            }
+
             if (Run)
             {
                 TotalTime++;
@@ -198,6 +244,11 @@ namespace IngameScript
                 Echo("Target : " + Target.Name);
                 Echo("Current Mode : " + Navigation.Name() + " " + StateTimer.Acc);
                 Echo(MyShApi.GetShieldPercent().ToString());
+                if (HasWaypoint)
+                {
+                    double distToWaypoint = (Waypoint - Me.CubeGrid.GetPosition()).Length();
+                    Echo($"Waypoint Distance: {distToWaypoint:N0}m");
+                }
                 if (DynamicRange != 0)
                     Echo("Dynamic Range: " + DynamicRangeVal.ToString("N3"));
                 if (Count % 3 == 0)
@@ -231,8 +282,6 @@ namespace IngameScript
             }
             else
             {
-                //Script runs when it gets the Go signal on the proper channel
-                //Generate a random time delay so the drones don't all launch at once.
                 Echo("Drone standing by.");
                 Echo(RunPerm.ToString());
                 Echo("Launch in : \n" + Countdown + " seconds");
@@ -270,36 +319,47 @@ namespace IngameScript
         {
             LocateObjectives();
 
-            double eForward, eNmeRange, eNmeRange2, eFndrange, /*eMaxCd,*/ eEvade;
-            Vector3D vForward, vNmeRange, vNmeRange2, vFndrange, /*vMaxCd,*/ vEvade;
+            double eForward, eNmeRange, eNmeRange2, eFndrange, eWaypoint, eEvade;
+            Vector3D vForward, vNmeRange, vNmeRange2, vFndrange, vWaypoint, vEvade;
             vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
             vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
             vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
-            // vMaxCd = Me.CubeGrid.GetPosition() - Center;
             vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
             vNmeRange2 = Target2.Position - Me.CubeGrid.GetPosition();
-            // var centerDist = Me.CubeGrid.GetPosition() - Center;
+            vWaypoint = HasWaypoint ? (Waypoint - Me.CubeGrid.GetPosition()) : Vector3D.Zero;
 
             Controllers1D[3].Load(LoiterRange, vNmeRange.Length());
             Controllers1D[4].Load(0, Math.Exp(-vFndrange.Length() + MinFriendlyRange));
-            // Controllers1D[6].Load(0, Math.Exp(centerDist.Length() - MaxCd));
             Controllers1D[7].Load(LoiterRange * 2, vNmeRange2.Length());
+            
+            // Waypoint controller - only active if waypoint is set and we're not too close
+            if (HasWaypoint && vWaypoint.Length() > WaypointRange)
+            {
+                Controllers1D[6].Load(0, vWaypoint.Length() - WaypointRange);
+            }
+            else
+            {
+                Controllers1D[6].Load(0, 0);
+            }
 
             eForward = 20;
             eNmeRange = Controllers1D[3].Run();
             eFndrange = Controllers1D[4].Run();
-            // eMaxCd = Controllers1D[6].Run();
+            eWaypoint = HasWaypoint ? Controllers1D[6].Run() : 0;
             if (Target.EntityId != Target2.EntityId)
                 eNmeRange2 = Controllers1D[7].Run();
             else
                 eNmeRange2 = 0;
             eEvade = .5;
+            
             if (double.IsNaN(eNmeRange))
                 eNmeRange = 0;
             if (double.IsNaN(eFndrange))
                 eFndrange = 0;
             if (double.IsNaN(eNmeRange2))
                 eNmeRange2 = 0;
+            if (double.IsNaN(eWaypoint))
+                eWaypoint = 0;
 
             var moveDirection = Vector3D.Zero;
             if (!Startup)
@@ -345,7 +405,6 @@ namespace IngameScript
                 (!Target.IsEmpty() && ShootNScoot && MyWcApi.IsWeaponReadyToFire(MainWeapons.First())))
                 Navigation.Inc();
         }
-
 
         Vector3D TargetPos = Vector3D.Zero;
         Vector3D TargetVel = Vector3D.Zero;
@@ -407,7 +466,6 @@ namespace IngameScript
             vLead =
                 MyWcApi.GetPredictedTargetPosition(MainWeapons.First(), Target.EntityId, MainWepMap.First().Value) ??
                 vForward;
-            var centerDist = Me.CubeGrid.GetPosition() - Center;
             vNmeRange2 = Target2.Position - Me.CubeGrid.GetPosition();
 
             Controllers1D[3].Load(EngageRange, vNmeRange.Length());
@@ -512,7 +570,6 @@ namespace IngameScript
             vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
             vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
             vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
-            var centerDist = Me.CubeGrid.GetPosition() - Center;
 
             Controllers1D[3].Load(LoiterRange, vNmeRange.Length());
 
@@ -612,7 +669,6 @@ namespace IngameScript
                     controller.Reset();
             }
 
-
             var shieldBlock = GridTerminalSystem.GetBlockWithName("[A] Shield Controller");
             if (shieldBlock == null || !shieldBlock.IsFunctional)
                 DynamicRetreat = 0;
@@ -625,7 +681,6 @@ namespace IngameScript
 
             return newTarget;
         }
-
 
         public MyDetectedEntityInfo PickTarget2()
         {
@@ -712,14 +767,6 @@ namespace IngameScript
                         if (target.Name.Contains(name))
                             PriorityTarget = target.EntityId;
                 }
-                else if (messageType.ToLower() == "CD".ToLower())
-                {
-                    string name = message.Split(':')[1];
-                    double a = 0;
-                    double.TryParse(name, out a);
-                    if (a != 0)
-                        MaxCd = a;
-                }
                 else if (messageType.ToLower() == "Loiter".ToLower())
                 {
                     string name = message.Split(':')[1];
@@ -735,6 +782,16 @@ namespace IngameScript
                     double.TryParse(name, out a);
                     if (a != 0)
                         EngageRange = a;
+                }
+                else if (messageType.ToLower() == "Waypoint".ToLower())
+                {
+                    string gpsString = message.Substring(9); // Remove "Waypoint:" prefix
+                    ParseGPS(gpsString);
+                }
+                else if (messageType.ToLower() == "ClearWaypoint".ToLower())
+                {
+                    HasWaypoint = false;
+                    Echo("Waypoint cleared");
                 }
             }
 
@@ -840,7 +897,7 @@ Kp=.005
 Ki=0
 Kd=0
 Clamp=0
-[MaxCd]
+[WaypointRange]
 Kp=.005
 Ki=0
 Kd=0
@@ -853,22 +910,19 @@ DynamicRetreat=1
 MinFriendlyRange=500
 Counter=0
 Channel=0
-MaxCd=8500
+WaypointRange=100
 Speed=350
 Tolerance=5
 JerkComp=0.01
 ShootNScoot=1
 MissileTolerance=500
+Waypoint=
 [Timing]
 Travel=10
 Lead=3
 Shoot=60
 FollowThrough=2
 Evade=3
-[Center]
-X=0
-Y=0
-Z=0
 [Priority]
 kExposure=0
 kSize=1
@@ -886,7 +940,6 @@ kCd=1";
         Travel
     }
 
-
     public class MySelector
     {
         public double KExposure { get; private set; }
@@ -894,21 +947,21 @@ kCd=1";
         public double KThreat { get; private set; }
         public double KCd { get; private set; }
         Vector3D CoT = Vector3D.Zero;
-        Vector3D Center = Vector3D.Zero;
+        Vector3D ReferencePoint = Vector3D.Zero;  // Changed from Center to ReferencePoint
 
         List<MyTuple<double, double, double, double, MyDetectedEntityInfo>> vals =
             new List<MyTuple<double, double, double, double, MyDetectedEntityInfo>>();
 
         MyGridProgram Program;
 
-        public MySelector(double kExposure, double kSize, double kThreat, double kCd, Vector3D center,
+        public MySelector(double kExposure, double kSize, double kThreat, double kCd, Vector3D referencePoint,
             MyGridProgram program)
         {
             KExposure = kExposure;
             KSize = kSize;
             KThreat = kThreat;
             KCd = kCd;
-            Center = center;
+            ReferencePoint = referencePoint;
             Program = program;
         }
 
@@ -942,13 +995,12 @@ kCd=1";
                     exposure = (target.Key.Position - CoT).Length();
                     size = target.Key.BoundingBox.Volume;
                     threat = target.Value;
-                    cd = (target.Key.Position - Center).Length();
+                    cd = (target.Key.Position - ReferencePoint).Length();
                     vals.Add(new MyTuple<double, double, double, double, MyDetectedEntityInfo>(exposure, size, threat,
                         cd, target.Key));
                 }
             }
         }
-
 
         public MyDetectedEntityInfo SelectTarget()
         {
@@ -1501,7 +1553,6 @@ kCd=1";
             int weaponId) =>
             _getPredictedTargetPos?.Invoke(weapon, targetEnt, weaponId) ?? null;
     }
-
 
     internal class ShPbApi
     {
