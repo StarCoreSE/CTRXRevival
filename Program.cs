@@ -288,8 +288,9 @@ namespace IngameScript
 
             perfMethods[methodName] = instructions;
 
-            // Only update frame-level stats when completing a full cycle (Count == 7)
-            if (Count == 7)
+            // Update frame-level stats when completing a full cycle (Count == 0, which means we just reset from 4)
+            // This happens after case 4 increments Count to 5, then Count resets to 0
+            if (Count == 0)
             {
                 perfIndex = perfIndex >= 99 ? 0 : perfIndex + 1;
 
@@ -312,13 +313,24 @@ namespace IngameScript
             var sb = new StringBuilder();
 
             sb.AppendLine($"Instructions: {Runtime.CurrentInstructionCount} / {Runtime.MaxInstructionCount}");
-            sb.AppendLine($"Max. Instructions: {maxInstructions} / {Runtime.MaxInstructionCount}");
-            sb.AppendLine(
-                $"Avg. Instructions: {Math.Floor(perfInstructions.Average())} / {Runtime.MaxInstructionCount}");
+            sb.AppendLine($"Max Instructions: {maxInstructions} / {Runtime.MaxInstructionCount}");
+
+            if (perfInstructions.Count > 0)
+            {
+                var avgInstr = perfInstructions.Where(x => x > 0).DefaultIfEmpty(0).Average();
+                sb.AppendLine($"Avg Instructions: {Math.Floor(avgInstr)} / {Runtime.MaxInstructionCount}");
+            }
+
             sb.AppendLine();
-            sb.AppendLine($"Last runtime: {Runtime.LastRunTimeMs:N2} ms");
-            sb.AppendLine($"Max. runtime: {maxRuntime:N4} ms");
-            sb.AppendLine($"Avg. runtime: {perfRuntimes.Average():N3} ms");
+            sb.AppendLine($"Last Runtime: {Runtime.LastRunTimeMs:N2} ms");
+            sb.AppendLine($"Max Runtime: {maxRuntime:N4} ms");
+
+            if (perfRuntimes.Count > 0)
+            {
+                var avgRuntime = perfRuntimes.Where(x => x > 0).DefaultIfEmpty(0).Average();
+                sb.AppendLine($"Avg Runtime: {avgRuntime:N3} ms");
+            }
+
             sb.AppendLine();
             sb.AppendLine("Instructions per Method:");
 
@@ -327,6 +339,12 @@ namespace IngameScript
                 var val = perfMethods.ContainsKey(name) ? perfMethods[name] : 0;
                 sb.AppendLine($"- {name}: {val}");
             }
+
+            // Add some useful diagnostics
+            sb.AppendLine();
+            sb.AppendLine($"Count Cycle: {Count}");
+            sb.AppendLine($"State: {Navigation.Name()}");
+            sb.AppendLine($"Total Time: {TotalTime}");
 
             return sb.ToString();
         }
@@ -351,7 +369,6 @@ namespace IngameScript
                 StateTimer.Tick(true);
 
                 // CRITICAL: Run gyro/thrust control EVERY tick for smooth movement
-                // This is essential for weapon accuracy
                 StartPerformanceTimer();
                 ThrustDriver.Run();
                 GyroDriver.Run();
@@ -385,7 +402,6 @@ namespace IngameScript
                         break;
 
                     case 4:
-                        // Update display data every 5th tick
                         StartPerformanceTimer();
                         UpdateDisplayData();
                         UpdatePerformanceData("Display");
@@ -395,16 +411,18 @@ namespace IngameScript
                 Count++;
                 if (Count > 4) Count = 0;
 
-                // Only update full display every 5th tick to save performance
+                // Update display every tick for immediate feedback, but only echo every 5th tick for performance
+                display.UpdateDisplay();
+
+                // Only echo every 5th tick to save performance
                 if (Count == 0)
                 {
-                    display.UpdateDisplay();
                     Echo(display.GetDisplayContent());
                 }
             }
             else
             {
-                // Standby mode (unchanged)
+                // Standby mode
                 UpdateStandbyDisplay();
                 display.UpdateDisplay();
                 Echo(display.GetDisplayContent());
@@ -429,7 +447,8 @@ namespace IngameScript
 
                 if (RunPerm && Countdown > 0 && !Run)
                     Countdown -= 1.0f / 60.0f;
-                else if (RunPerm && Countdown <= 0 && !Run) Run = true;
+                else if (RunPerm && Countdown <= 0 && !Run)
+                    Run = true;
             }
         }
 
