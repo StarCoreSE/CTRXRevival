@@ -298,79 +298,76 @@ namespace IngameScript
                 TotalTime++;
                 StateTimer.Tick(true);
 
+                // Run every frame (no throttling)
+                StartPerformanceTimer();
+                Navigation.Run();
+                UpdatePerformanceData("Navigation");
+
+                StartPerformanceTimer();
+                ThrustDriver.Run();
+                UpdatePerformanceData("ThrustControl");
+
+                StartPerformanceTimer();
+                GyroDriver.Run();
+                UpdatePerformanceData("GyroControl");
+
+                StartPerformanceTimer();
+                Target = PickTarget(); // This now respects WC AI focus first
+                UpdatePerformanceData("TargetSelection");
+
+                StartPerformanceTimer();
+                AssignTarget();
+                ShootMissiles();
+                UpdatePerformanceData("WeaponManagement");
+
+                StartPerformanceTimer();
+                CheckMessages();
+                UpdatePerformanceData("Communications");
+
+                // Build ALL display content in one StringBuilder, then Echo once
+                StringBuilder displayContent = new StringBuilder();
+
                 // Get the CURRENT WC AI focus, not the old target
                 MyDetectedEntityInfo currentWcFocus = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
                 if (currentWcFocus.EntityId != 0)
                 {
-                    Echo("WC AI Focus: " + currentWcFocus.Name);
+                    displayContent.AppendLine("WC AI Focus: " + currentWcFocus.Name);
                 }
                 else
                 {
-                    Echo("Target: " + Target.Name);
+                    displayContent.AppendLine("Target: " + (Target.Name ?? "None"));
                 }
 
-                Echo("Current Mode: " + Navigation.Name() + " " + StateTimer.Acc);
-                Echo(MyShApi.GetShieldPercent().ToString());
+                displayContent.AppendLine("Current Mode: " + Navigation.Name() + " " + StateTimer.Acc);
+                displayContent.AppendLine("Shield: " + MyShApi.GetShieldPercent().ToString("P0"));
 
                 if (HasWaypoint)
                 {
                     double distToWaypoint = (Waypoint - Me.CubeGrid.GetPosition()).Length();
-                    Echo($"Waypoint Distance: {distToWaypoint:N0}m");
+                    displayContent.AppendLine($"Waypoint Distance: {distToWaypoint:N0}m");
                 }
 
-                if (Count % 3 == 0)
-                {
-                    StartPerformanceTimer();
-                    Navigation.Run();
-                    UpdatePerformanceData("Navigation");
-                }
-                else if (Count % 3 == 1)
-                {
-                    StartPerformanceTimer();
-                    ThrustDriver.Run();
-                    UpdatePerformanceData("ThrustControl");
-                    StartPerformanceTimer();
-                    GyroDriver.Run();
-                    UpdatePerformanceData("GyroControl");
-                }
-                else if (Count == 2)
-                {
-                    StartPerformanceTimer();
-                    Target = PickTarget(); // This now respects WC AI focus first
-                    UpdatePerformanceData("TargetSelection");
-                }
-                else if (Count == 5)
-                {
-                    StartPerformanceTimer();
-                    AssignTarget();
-                    ShootMissiles();
-                    UpdatePerformanceData("WeaponManagement");
-                }
-                else if (Count == 8)
-                {
-                    StartPerformanceTimer();
-                    CheckMessages();
-                    UpdatePerformanceData("Communications");
-                }
+                displayContent.AppendLine("\n=== PERFORMANCE ===");
+                displayContent.Append(perfData.ToString());
 
-                Count++;
-                if (Count >= 9)
-                {
-                    Count = 0;
-                }
-
-                // Display performance data in Echo
-                Echo("\n=== PERFORMANCE ===");
-                Echo(perfData.ToString());
+                // ONE Echo call with all content
+                Echo(displayContent.ToString());
             }
             else
             {
-                Echo("Drone standing by.");
-                Echo(RunPerm.ToString());
-                Echo("Launch in : \n" + Countdown + " seconds");
+                // Build standby display content
+                StringBuilder standbyContent = new StringBuilder();
+                standbyContent.AppendLine("Drone standing by.");
+                standbyContent.AppendLine("Run Permission: " + RunPerm.ToString());
+                standbyContent.AppendLine("Launch in: " + Countdown.ToString("0.0") + " seconds");
+
                 string message = Comms.RecieveMessages();
                 Comms.ClearMessages();
-                Echo(message);
+                standbyContent.AppendLine("Message: " + message);
+
+                // ONE Echo call for standby mode too
+                Echo(standbyContent.ToString());
+
                 if (message == "Begin" && !Run && !RunPerm)
                 {
                     Config();
@@ -378,7 +375,7 @@ namespace IngameScript
                     Countdown = myRand.Next(1, 20);
                     RunPerm = true;
                 }
-                else if (argument != "" && argument is string && !Run && !RunPerm)
+                else if (!string.IsNullOrEmpty(argument) && !Run && !RunPerm)
                 {
                     Comms.SendMessage(argument);
                     Config();
@@ -391,7 +388,7 @@ namespace IngameScript
                 {
                     Countdown -= 1.0f / 60.0f;
                 }
-                else if (RunPerm && Countdown < 0 && !Run)
+                else if (RunPerm && Countdown <= 0 && !Run)
                 {
                     Run = true;
                 }
@@ -537,7 +534,9 @@ namespace IngameScript
             }
             catch (Exception ex)
             {
-                Echo($"WC API Error: {ex.Message}");
+                // Only echo errors occasionally to avoid spam
+                if (Count % 30 == 0)
+                    Echo($"WC API Error: {ex.Message}");
                 predictedPos = null;
             }
 
@@ -560,8 +559,9 @@ namespace IngameScript
             if (Lpf.Count() > 0)
                 jerkLpfVector = jerkLpfVector / Lpf.Count();
 
-            Echo("TargetJrk: " + jerkLpfVector.Length().ToString("N3"));
-            Echo($"Range: {currentRange:N0}m (Target: {EngageRange:N0}m)");
+            // Remove these Echo calls that were updating every tick
+            // Echo("TargetJrk: " + jerkLpfVector.Length().ToString("N3"));
+            // Echo($"Range: {currentRange:N0}m (Target: {EngageRange:N0}m)");
 
             // CONSISTENT movement - use same logic as Travel() but with EngageRange
             Vector3D vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
