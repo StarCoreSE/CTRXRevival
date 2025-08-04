@@ -16,11 +16,12 @@ namespace IngameScript
     {
         public enum Mode
         {
-            Lead,
-            Shoot,
-            Hold,
-            Evade,
-            Travel
+            Idle,      // New state for when no target/waypoint
+            Travel,    // Moving to waypoint or maintaining range
+            Lead,      // Acquiring target lock
+            Shoot,     // Actively shooting
+            FollowThrough, // Post-shoot tracking
+            Evade      // Future implementation
         }
 
         private bool _allowRedirect = true;
@@ -67,8 +68,10 @@ namespace IngameScript
         private readonly List<double> _runtimeSamples = new List<double>(new double[60]); // 60 samples like Isy's
         private int _runtimeIndex;
 
-
-        private readonly StateRing _navigation = new StateRing();
+        // State machine instead of state ring
+        private Mode _currentMode = Mode.Idle;
+        private ThirdsTimer _stateTimer;
+        
         // This file contains your actual script.
         //
         // You can either keep all your code here, or you can create separate
@@ -103,7 +106,6 @@ namespace IngameScript
         private int _shootTime;
         private double _speed = 80;
         private bool _startup = true;
-        private ThirdsTimer _stateTimer;
         private MyDetectedEntityInfo _target, _obstacle;
         private Vector3D _targetAcc = Vector3D.Zero;
         private Vector3D _targetJrk = Vector3D.Zero;
@@ -193,7 +195,6 @@ namespace IngameScript
             if (string.IsNullOrEmpty(_redirectTag)) _redirectTag = "TargetRedirect";
             _allowRedirect = _ini.Get("Settings", "AllowRedirect").ToBoolean();
             _redirectListener = IGC.RegisterBroadcastListener(_redirectTag);
-            SetStateRing();
             GetWeapons();
         }
 
@@ -226,31 +227,128 @@ namespace IngameScript
             }
         }
 
-        public void SetStateRing()
+        // State machine transition logic
+        private void UpdateStateMachine()
         {
-            Action travelOsr = delegate { _stateTimer = new ThirdsTimer(_travelTime * 60); };
-            Action travelOsf = delegate { _stateTimer.Reset(); };
-            Action leadOsr = delegate { _stateTimer = new ThirdsTimer(_leadTime * 60); };
-            Action leadOsf = delegate { _stateTimer.Reset(); };
-            Action shootOsr = delegate
+            var previousMode = _currentMode;
+            
+            switch (_currentMode)
             {
-                _stateTimer = new ThirdsTimer(_shootTime * 60);
-                _shootOn = true;
-            };
-            Action shootOsf = delegate
+                case Mode.Idle:
+                    // Transition conditions from Idle
+                    if (!_target.IsEmpty() && _mainWeapons.Count > 0)
+                    {
+                        TransitionToState(Mode.Lead);
+                    }
+                    else if (_hasWaypoint)
+                    {
+                        TransitionToState(Mode.Travel);
+                    }
+                    break;
+                    
+                case Mode.Travel:
+                    // Transition conditions from Travel
+                    if (!_hasWaypoint && _target.IsEmpty())
+                    {
+                        TransitionToState(Mode.Idle);
+                    }
+                    else if (!_target.IsEmpty() && _mainWeapons.Count > 0)
+                    {
+                        // Check if we should engage
+                        var targetRange = (_target.Position - Me.CubeGrid.GetPosition()).Length();
+                        if (targetRange <= _engageRange * 1.2) // Give some margin
+                        {
+                            TransitionToState(Mode.Lead);
+                        }
+                    }
+                    break;
+                    
+                case Mode.Lead:
+                    // Transition conditions from Lead
+                    if (_target.IsEmpty())
+                    {
+                        TransitionToState(_hasWaypoint ? Mode.Travel : Mode.Idle);
+                    }
+                    else if (_stateTimer.Dn || (_shootNScoot && _myWcApi.IsWeaponReadyToFire(_mainWeapons.First())))
+                    {
+                        TransitionToState(Mode.Shoot);
+                    }
+                    break;
+                    
+                case Mode.Shoot:
+                    // Transition conditions from Shoot
+                    if (_target.IsEmpty())
+                    {
+                        TransitionToState(_hasWaypoint ? Mode.Travel : Mode.Idle);
+                    }
+                    else if (_stateTimer.Dn || !_myWcApi.IsWeaponReadyToFire(_mainWeapons.First()))
+                    {
+                        TransitionToState(Mode.FollowThrough);
+                    }
+                    break;
+                    
+                case Mode.FollowThrough:
+                    // Transition conditions from FollowThrough
+                    if (_target.IsEmpty())
+                    {
+                        TransitionToState(_hasWaypoint ? Mode.Travel : Mode.Idle);
+                    }
+                    else if (_stateTimer.Dn)
+                    {
+                        // Check if we should continue engaging or back off
+                        var targetRange = (_target.Position - Me.CubeGrid.GetPosition()).Length();
+                        if (targetRange > _engageRange * 1.5) // Too far, go back to travel
+                        {
+                            TransitionToState(Mode.Travel);
+                        }
+                        else
+                        {
+                            TransitionToState(Mode.Lead);
+                        }
+                    }
+                    break;
+            }
+            
+            if (previousMode != _currentMode)
             {
-                _stateTimer.Reset();
-                _shootOn = false;
-            };
-            Action followThroughOsr = delegate { _stateTimer = new ThirdsTimer(_followThroughTime * 60); };
-            Action followThroughOsf = delegate { _stateTimer.Reset(); };
+                _display.AddDebugInfo($"State changed: {previousMode} -> {_currentMode}");
+            }
+        }
 
-            _navigation.Add("Travel", travelOsr, Travel, travelOsf);
-            _navigation.Add("Lead", leadOsr, Lead, leadOsf);
-            _navigation.Add("Shoot", shootOsr, Shoot, shootOsf);
-            _navigation.Add("FollowThrough", followThroughOsr, FollowThrough, followThroughOsf);
-            // Removed Evade - now cycles: Travel -> Lead -> Shoot -> FollowThrough -> Travel
-            _navigation.Start();
+        private void TransitionToState(Mode newMode)
+        {
+            // Exit current state
+            switch (_currentMode)
+            {
+                case Mode.Shoot:
+                    _shootOn = false;
+                    break;
+            }
+            
+            // Reset timer
+            _stateTimer?.Reset();
+            
+            // Enter new state
+            _currentMode = newMode;
+            switch (newMode)
+            {
+                case Mode.Travel:
+                    _stateTimer = new ThirdsTimer(_travelTime * 60);
+                    break;
+                case Mode.Lead:
+                    _stateTimer = new ThirdsTimer(_leadTime * 60);
+                    break;
+                case Mode.Shoot:
+                    _stateTimer = new ThirdsTimer(_shootTime * 60);
+                    _shootOn = true;
+                    break;
+                case Mode.FollowThrough:
+                    _stateTimer = new ThirdsTimer(_followThroughTime * 60);
+                    break;
+                case Mode.Idle:
+                    _stateTimer = null;
+                    break;
+            }
         }
 
         public void Main(string argument, UpdateType updateSource)
@@ -267,12 +365,14 @@ namespace IngameScript
             if (_run)
             {
                 _totalTime++;
-                _stateTimer.Tick(true);
+                _stateTimer?.Tick(true);
 
                 // The efficient execution pattern from the old script
                 if (_count % 3 == 0)
                 {
-                    _navigation.Run();
+                    // Update state machine and execute current state
+                    UpdateStateMachine();
+                    ExecuteCurrentState();
                 }
                 else if (_count % 3 == 1)
                 {
@@ -340,6 +440,43 @@ namespace IngameScript
             }
         }
 
+        private void ExecuteCurrentState()
+        {
+            switch (_currentMode)
+            {
+                case Mode.Idle:
+                    Idle();
+                    break;
+                case Mode.Travel:
+                    Travel();
+                    break;
+                case Mode.Lead:
+                    Lead();
+                    break;
+                case Mode.Shoot:
+                    Shoot();
+                    break;
+                case Mode.FollowThrough:
+                    FollowThrough();
+                    break;
+            }
+        }
+
+        // New Idle state implementation
+        public void Idle()
+        {
+            // Minimal thrust to stop movement
+            _thrustDriver.Load(Vector3D.Zero);
+            
+            // Keep orientation stable
+            var forward = _thrustDriver.ForwardBlock.WorldMatrix.Forward;
+            var up = _thrustDriver.ForwardBlock.WorldMatrix.Up;
+            _gyroDriver.Load(forward, up);
+            
+            // Still check for targets
+            LocateObjectives();
+        }
+
 // Keep your UpdateDisplayData method but make it lighter:
         private void UpdateDisplayData()
         {
@@ -347,7 +484,7 @@ namespace IngameScript
             var currentWcFocus = _myWcApi.GetAiFocus(Me.CubeGrid.EntityId, 0);
             var targetName = currentWcFocus.EntityId != 0 ? currentWcFocus.Name : _target.Name ?? "None";
             _display.SetTargetInfo(targetName);
-            _display.SetCurrentMode(_navigation.Name() + " " + _stateTimer.Acc);
+            _display.SetCurrentMode(_currentMode.ToString() + (_stateTimer != null ? " " + _stateTimer.Acc : ""));
             _display.SetShieldInfo(_myShApi.GetShieldPercent().ToString("P0"));
 
             // Waypoint information
@@ -358,7 +495,7 @@ namespace IngameScript
             }
 
             // Shooting data
-            if (_navigation.Name() == "Shoot" || _navigation.Name() == "Lead")
+            if (_currentMode == Mode.Shoot || _currentMode == Mode.Lead)
                 _display.SetShootingData(_shootAngle, _shootDisplacement);
 
             // Proper performance tracking like Isy's script
@@ -426,7 +563,7 @@ namespace IngameScript
             // Add some useful diagnostics
             sb.AppendLine();
             sb.AppendLine($"Count Cycle: {_count}");
-            sb.AppendLine($"State: {_navigation.Name()}");
+            sb.AppendLine($"State: {_currentMode}");
             sb.AppendLine($"Total Time: {_totalTime}");
 
             return sb.ToString();
@@ -512,11 +649,6 @@ namespace IngameScript
                 normal = Vector3D.Normalize(normal);
                 _gyroDriver.Load(tangent, normal);
             }
-
-            // State transition logic - simplified
-            if ((_stateTimer.Dn && !_target.IsEmpty()) ||
-                (!_target.IsEmpty() && _shootNScoot && _myWcApi.IsWeaponReadyToFire(_mainWeapons.First())))
-                _navigation.Inc();
         }
 
         public void Lead()
@@ -623,7 +755,7 @@ namespace IngameScript
             // Aiming logic (keep existing)
             _leadPoint = Me.CubeGrid.GetPosition() - _targetPos;
             if (_jerkComp != 0)
-                _leadPoint += Math.Pow(vNmeRange.Length() * _jerkComp, 3) * (1 / 6) * _jerkLpfVector;
+                _leadPoint += Math.Pow(vNmeRange.Length()   * _jerkComp, 3) * (1 / 6) * _jerkLpfVector;
 
             var tangent = Vector3D.Normalize(_leadPoint);
             var normal = Vector3D.Zero;
@@ -640,9 +772,6 @@ namespace IngameScript
             {
                 weaponReady = false;
             }
-
-            if (_stateTimer.Dn || !weaponReady)
-                _navigation.Inc();
         }
 
         public void Shoot()
@@ -690,17 +819,11 @@ namespace IngameScript
             {
                 _display.AddDebugInfo("Shoot error: " + e.Message);
             }
-
-            if (_stateTimer.Dn || !_myWcApi.IsWeaponReadyToFire(_mainWeapons.First()))
-                _navigation.Inc();
         }
 
         public void FollowThrough()
         {
             Lead();
-
-            if (_stateTimer.Dn)
-                _navigation.Inc();
         }
 
         public MyDetectedEntityInfo PickTarget()
@@ -708,7 +831,7 @@ namespace IngameScript
             var lastId = _target.EntityId;
             var defaultEnt = new MyDetectedEntityInfo();
 
-            // FIRST: Check if WeaponCore has an AI focus - this is GOD
+            // FIRST: Check if WeaponCore has an AI focus 
             var wcFocus = _myWcApi.GetAiFocus(Me.CubeGrid.EntityId, 0);
             if (wcFocus.EntityId != 0)
             {
@@ -890,6 +1013,12 @@ namespace IngameScript
                 {
                     _allowRedirect = !_allowRedirect;
                     _display.AddDebugInfo($"Allow Target Redirects: {_allowRedirect}");
+                }
+                else if (messageType.ToLower() == "GPS".ToLower() && message.Contains(":"))
+                {
+                    // Handle GPS command through IGC
+                    var gpsData = message.Substring(4); // Remove "GPS:" prefix
+                    ParseGps("GPS:" + gpsData);
                 }
             }
 
@@ -1336,59 +1465,6 @@ kThreat=1";
             {
                 Acc = 0;
                 Dn = false;
-            }
-        }
-
-        public class StateRing
-        {
-            private readonly Dictionary<int, MyTuple<Action, Action, Action>> _actions;
-            private int _total;
-
-            public StateRing()
-            {
-                ActionNames = new Dictionary<int, string>();
-                _actions = new Dictionary<int, MyTuple<Action, Action, Action>>();
-                State = 0;
-            }
-
-            public int State { get; private set; }
-            public Dictionary<int, string> ActionNames { get; }
-
-            public void Add(string name, Action setup, Action action, Action breakDown)
-            {
-                _actions.Add(_total, new MyTuple<Action, Action, Action>(setup, action, breakDown));
-                ActionNames.Add(_total, name);
-                _total++;
-            }
-
-            public void Inc()
-            {
-                _actions[State].Item3?.Invoke();
-                State++;
-                if (State == _actions.Count)
-                    State = 0;
-                _actions[State].Item1?.Invoke();
-            }
-
-            public void Run()
-            {
-                _actions[State].Item2?.Invoke();
-            }
-
-            public void Run(string name)
-            {
-                var nameCode = ActionNames.Where(x => x.Value == name).First().Key;
-                _actions[nameCode].Item2?.Invoke();
-            }
-
-            public void Start()
-            {
-                _actions[State].Item1?.Invoke();
-            }
-
-            public string Name()
-            {
-                return ActionNames[State];
             }
         }
 
@@ -2153,7 +2229,7 @@ kThreat=1";
             /// </summary>
             /// <param name="weapon"></param>
             /// <param name="targetEnt"></param>
-            /// <param name="weaponId"></param>
+            ///  <param name="weaponId"></param>
             /// <returns>
             ///     <see cref="MyTuple{bool, Vector3D}" /> with contents:
             ///     <list type="number">
