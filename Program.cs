@@ -58,12 +58,20 @@ namespace IngameScript
         private readonly Queue<double> Lpf = new Queue<double>();
         private readonly List<IMyTerminalBlock> MainWeapons = new List<IMyTerminalBlock>();
         private Dictionary<string, int> MainWepMap;
-        private double maxInstructions, maxRuntime;
+        private double maxInstructions;
         private double MinFriendlyRange = 1000;
         private double MissileTolerance;
         private readonly List<IMyTerminalBlock> MissWeapons = new List<IMyTerminalBlock>();
         private readonly ShPbApi MyShApi;
         private readonly WcPbApi MyWcApi;
+
+        private List<double> runtimes = new List<double>(new double[100]);
+        private double maxRuntime = 0;
+        private DateTime frameStartTime;
+
+        private List<double> runtimeSamples = new List<double>(new double[60]); // 60 samples like Isy's
+        private int runtimeIndex = 0;
+
 
         private readonly StateRing Navigation = new StateRing();
         // This file contains your actual script.
@@ -351,9 +359,6 @@ namespace IngameScript
 
         public void Main(string argument, UpdateType updateSource)
         {
-            StartPerformanceTimer(true);
-            display.Clear();
-
             // Handle GPS argument input
             if (!string.IsNullOrEmpty(argument) && argument.StartsWith("GPS:"))
             {
@@ -368,68 +373,58 @@ namespace IngameScript
                 TotalTime++;
                 StateTimer.Tick(true);
 
-                // CRITICAL: Run gyro/thrust control EVERY tick for smooth movement
-                StartPerformanceTimer();
-                ThrustDriver.Run();
-                GyroDriver.Run();
-                UpdatePerformanceData("Movement");
-
-                switch (Count)
+                // The efficient execution pattern from the old script
+                if (Count % 3 == 0)
                 {
-                    case 0:
-                        StartPerformanceTimer();
-                        Navigation.Run();
-                        UpdatePerformanceData("Navigation");
-                        break;
+                    Navigation.Run();
+                }
+                else if (Count % 3 == 1)
+                {
+                    ThrustDriver.Run();
+                    GyroDriver.Run();
+                }
+                else if (Count == 2)
+                {
+                    Target = PickTarget();
+                }
+                else if (Count == 5)
+                {
+                    AssignTarget();
+                    ShootMissiles();
+                }
+                else if (Count == 8)
+                {
+                    CheckMessages();
+                }
 
-                    case 1:
-                        StartPerformanceTimer();
-                        Target = PickTarget();
-                        UpdatePerformanceData("TargetSelection");
-                        break;
-
-                    case 2:
-                        StartPerformanceTimer();
-                        AssignTarget();
-                        ShootMissiles();
-                        UpdatePerformanceData("WeaponManagement");
-                        break;
-
-                    case 3:
-                        StartPerformanceTimer();
-                        CheckMessages();
-                        UpdatePerformanceData("Communications");
-                        break;
-
-                    case 4:
-                        StartPerformanceTimer();
-                        UpdateDisplayData();
-                        UpdatePerformanceData("Display");
-                        break;
+                // Only update display data every 9th tick (when Count resets to 0)
+                if (Count == 0)
+                {
+                    UpdateDisplayData();
+                    display.UpdateDisplay();
+                    Echo(display.GetDisplayContent());
                 }
 
                 Count++;
-                if (Count > 4) Count = 0;
-
-                // Update display every tick for immediate feedback, but only echo every 5th tick for performance
-                display.UpdateDisplay();
-
-                // Only echo every 5th tick to save performance
-                if (Count == 0)
+                if (Count >= 9)
                 {
-                    Echo(display.GetDisplayContent());
+                    Count = 0;
                 }
             }
             else
             {
-                // Standby mode
-                UpdateStandbyDisplay();
-                display.UpdateDisplay();
-                Echo(display.GetDisplayContent());
+                // Standby mode - update every tick since it's lightweight
+                display.Clear();
+                display.AddStatusInfo("Drone standing by.");
+                display.AddStatusInfo("Run Permission: " + RunPerm.ToString());
+                display.AddStatusInfo("Launch in: " + Countdown.ToString("0.0") + " seconds");
 
-                var message = Comms.RecieveMessages();
+                string message = Comms.RecieveMessages();
                 Comms.ClearMessages();
                 display.AddStatusInfo("Message: " + message);
+
+                display.UpdateDisplay();
+                Echo(display.GetDisplayContent());
 
                 if (message == "Begin" && !Run && !RunPerm)
                 {
@@ -452,6 +447,7 @@ namespace IngameScript
             }
         }
 
+// Keep your UpdateDisplayData method but make it lighter:
         private void UpdateDisplayData()
         {
             // Core status information
@@ -469,10 +465,80 @@ namespace IngameScript
             }
 
             // Shooting data
-            display.SetShootingData(shootAngle, shootDisplacement);
+            if (Navigation.Name() == "Shoot" || Navigation.Name() == "Lead")
+            {
+                display.SetShootingData(shootAngle, shootDisplacement);
+            }
 
-            // Performance data - use the stable perfData StringBuilder
-            display.SetPerformanceData(perfData.ToString());
+            // Proper performance tracking like Isy's script
+            UpdatePerformanceTracking();
+
+            var perfData = FormatPerformanceData();
+            display.SetPerformanceData(perfData);
+        }
+
+        private void UpdatePerformanceTracking()
+        {
+            // Track runtime over time like Isy's script
+            double currentRuntime = Runtime.LastRunTimeMs;
+
+            runtimeIndex = runtimeIndex >= 99 ? 0 : runtimeIndex + 1;
+            runtimes[runtimeIndex] = currentRuntime;
+
+            if (currentRuntime > maxRuntime)
+                maxRuntime = currentRuntime;
+        }
+
+        private string FormatPerformanceData()
+        {
+            var sb = new StringBuilder();
+
+            // Current tick info
+            sb.AppendLine($"Instructions: {Runtime.CurrentInstructionCount} / {Runtime.MaxInstructionCount}");
+            sb.AppendLine($"Max Instructions: {maxInstructions} / {Runtime.MaxInstructionCount}");
+
+            if (perfInstructions.Count > 0)
+            {
+                var avgInstr = perfInstructions.Where(x => x > 0).DefaultIfEmpty(0).Average();
+                sb.AppendLine($"Avg Instructions: {Math.Floor(avgInstr)} / {Runtime.MaxInstructionCount}");
+            }
+
+            sb.AppendLine();
+
+            // Runtime tracking with proper averaging
+            double currentRuntime = Runtime.LastRunTimeMs;
+
+            // Update runtime samples
+            runtimeIndex = runtimeIndex >= 59 ? 0 : runtimeIndex + 1;
+            runtimeSamples[runtimeIndex] = currentRuntime;
+
+            // Track max
+            if (currentRuntime > maxRuntime)
+                maxRuntime = currentRuntime;
+
+            // Calculate average
+            double avgRuntime = runtimeSamples.Where(x => x > 0).DefaultIfEmpty(0).Average();
+
+            sb.AppendLine($"Last Runtime: {currentRuntime:N3} ms");
+            sb.AppendLine($"Max Runtime: {maxRuntime:N3} ms");
+            sb.AppendLine($"Avg Runtime: {avgRuntime:N3} ms");
+
+            sb.AppendLine();
+            sb.AppendLine("Instructions per Method:");
+
+            foreach (var name in perfKnownKeys)
+            {
+                var val = perfMethods.ContainsKey(name) ? perfMethods[name] : 0;
+                sb.AppendLine($"- {name}: {val}");
+            }
+
+            // Add some useful diagnostics
+            sb.AppendLine();
+            sb.AppendLine($"Count Cycle: {Count}");
+            sb.AppendLine($"State: {Navigation.Name()}");
+            sb.AppendLine($"Total Time: {TotalTime}");
+
+            return sb.ToString();
         }
 
         private void UpdateStandbyDisplay()
@@ -763,7 +829,11 @@ namespace IngameScript
             var wcFocus = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
             if (wcFocus.EntityId != 0)
             {
-                display.AddDebugInfo($"Using WC AI Focus: {wcFocus.Name} (ID: {wcFocus.EntityId})");
+                // Only add debug info if target changed
+                if (wcFocus.EntityId != lastId)
+                {
+                    display.AddDebugInfo($"Using WC AI Focus: {wcFocus.Name} (ID: {wcFocus.EntityId})");
+                }
 
                 // Reset PID controllers if target changed
                 if (wcFocus.EntityId != lastId)
@@ -791,7 +861,12 @@ namespace IngameScript
                 foreach (var target in temp)
                     if (target.Key.EntityId == PriorityTarget)
                     {
-                        display.AddDebugInfo($"Using Priority Target: {target.Key.Name} (ID: {target.Key.EntityId})");
+                        // Only add debug info if target changed
+                        if (target.Key.EntityId != lastId)
+                        {
+                            display.AddDebugInfo(
+                                $"Using Priority Target: {target.Key.Name} (ID: {target.Key.EntityId})");
+                        }
 
                         if (target.Key.EntityId != lastId)
                             foreach (var controller in Controllers1D)
@@ -802,8 +877,6 @@ namespace IngameScript
             }
 
             // THIRD: Fall back to automatic selection only if no WC focus and no priority
-            display.AddDebugInfo("No WC AI Focus or Priority Target - using automatic selection");
-
             if (Threats.Count == 0)
                 if (Obstacles.Count == 0)
                     return defaultEnt;
@@ -830,10 +903,14 @@ namespace IngameScript
             var newTarget = Selector.SelectTarget();
 
             if (newTarget.EntityId != lastId)
+            {
                 foreach (var controller in Controllers1D)
                     controller.Reset();
 
-            display.AddDebugInfo($"Auto-selected target: {newTarget.Name} (ID: {newTarget.EntityId})");
+                // Only add debug info when target actually changes
+                display.AddDebugInfo($"Auto-selected target: {newTarget.Name} (ID: {newTarget.EntityId})");
+            }
+
             return newTarget;
         }
 
