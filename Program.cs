@@ -23,57 +23,52 @@ namespace IngameScript
             Travel
         }
 
-        private bool AllowRedirect = true;
-        private string Channel;
-        private DroneCommsObject Comms;
+        private bool _allowRedirect = true;
+        private string _channel;
+        private DroneCommsObject _comms;
 
-        private List<PID> Controllers1D;
-        private List<PI3D> Controllers3D;
-        private int Count;
-        private float Countdown;
-        private long Counter;
+        private List<Pid> _controllers1D;
+        private List<Pi3D> _controllers3D;
+        private int _count;
+        private float _countdown;
 
         // Display Manager
-        private readonly DisplayManager display;
-        private double EngageRange;
-        private int EvadeTime;
-        private int FollowThroughTime;
-        private MyGyroDriver GyroDriver;
-        private bool HasMissiles;
-        private bool HasWaypoint; // Track if waypoint is set
-        private readonly MyIni Ini = new MyIni();
-        private double JerkComp;
+        private readonly DisplayManager _display;
+        private double _engageRange;
+        private int _followThroughTime;
+        private MyGyroDriver _gyroDriver;
+        private bool _hasMissiles;
+        private bool _hasWaypoint; // Track if waypoint is set
+        private readonly MyIni _ini = new MyIni();
+        private double _jerkComp;
 
         //double jrkLpf = 0;
-        private Vector3D jerkLpfVector = Vector3D.Zero;
-        private Vector3D LastAcc = Vector3D.Zero;
-        private Vector3D LastJrk = Vector3D.Zero;
-        private Vector3D LastPos = Vector3D.Zero;
+        private Vector3D _jerkLpfVector = Vector3D.Zero;
+        private Vector3D _lastAcc = Vector3D.Zero;
+        private Vector3D _lastPos = Vector3D.Zero;
 
-        private readonly ulong LastTime = 0;
-        private Vector3D LastVel = Vector3D.Zero;
-        private Vector3D LeadPoint = Vector3D.Zero;
-        private int LeadTime;
-        private double LoiterRange;
-        private readonly Queue<double> Lpf = new Queue<double>();
-        private readonly List<IMyTerminalBlock> MainWeapons = new List<IMyTerminalBlock>();
-        private Dictionary<string, int> MainWepMap;
-        private double maxInstructions;
-        private double MinFriendlyRange = 1000;
-        private double MissileTolerance;
-        private readonly List<IMyTerminalBlock> MissWeapons = new List<IMyTerminalBlock>();
-        private readonly ShPbApi MyShApi;
-        private readonly WcPbApi MyWcApi;
+        private readonly ulong _lastTime = 0;
+        private Vector3D _lastVel = Vector3D.Zero;
+        private Vector3D _leadPoint = Vector3D.Zero;
+        private int _leadTime;
+        private readonly Queue<double> _lpf = new Queue<double>();
+        private readonly List<IMyTerminalBlock> _mainWeapons = new List<IMyTerminalBlock>();
+        private Dictionary<string, int> _mainWepMap;
+        private double _maxInstructions;
+        private double _minFriendlyRange = 1000;
+        private double _missileTolerance;
+        private readonly List<IMyTerminalBlock> _missWeapons = new List<IMyTerminalBlock>();
+        private readonly ShPbApi _myShApi;
+        private readonly WcPbApi _myWcApi;
 
-        private List<double> runtimes = new List<double>(new double[100]);
-        private double maxRuntime = 0;
-        private DateTime frameStartTime;
+        public readonly List<double> Runtimes = new List<double>(new double[100]);
+        private double _maxRuntime;
 
-        private List<double> runtimeSamples = new List<double>(new double[60]); // 60 samples like Isy's
-        private int runtimeIndex = 0;
+        private readonly List<double> _runtimeSamples = new List<double>(new double[60]); // 60 samples like Isy's
+        private int _runtimeIndex;
 
 
-        private readonly StateRing Navigation = new StateRing();
+        private readonly StateRing _navigation = new StateRing();
         // This file contains your actual script.
         //
         // You can either keep all your code here, or you can create separate
@@ -93,64 +88,45 @@ namespace IngameScript
          */
 
         // Performance monitoring variables
-        private readonly StringBuilder perfData = new StringBuilder("No performance Information available!");
-        private int perfIndex;
-        private readonly List<int> perfInstructions = new List<int>(new int[100]);
-        private readonly List<string> perfKnownKeys = new List<string>(); // All known method names
-        private readonly Dictionary<string, int> perfMethods = new Dictionary<string, int>(); // Updated every frame
-        private readonly List<double> perfRuntimes = new List<double>(new double[100]);
-        private DateTime perfStartTime;
+        private readonly List<int> _perfInstructions = new List<int>(new int[100]);
+        private readonly List<string> _perfKnownKeys = new List<string>(); // All known method names
+        private readonly Dictionary<string, int> _perfMethods = new Dictionary<string, int>(); // Updated every frame
 
-        private string[] perfSteps =
-        {
-            "Travel", "Lead", "Shoot", "FollowThrough", "TargetSelection", "WeaponManagement",
-            "Communications", "Navigation", "ThrustControl", "GyroControl"
-        };
+        private long _priorityTarget;
+        private IMyBroadcastListener _redirectListener;
+        private string _redirectTag = "TargetRedirect";
+        private IMyRemoteControl _remoteControl;
+        private bool _runPerm, _run, _shootOn, _shootNScoot;
+        private MySelector _selector;
+        private double _shootAngle = -1;
+        private double _shootDisplacement = -1;
+        private int _shootTime;
+        private double _speed = 80;
+        private bool _startup = true;
+        private ThirdsTimer _stateTimer;
+        private MyDetectedEntityInfo _target, _obstacle;
+        private Vector3D _targetAcc = Vector3D.Zero;
+        private Vector3D _targetJrk = Vector3D.Zero;
 
-        private long PriorityTarget;
-        private IMyBroadcastListener RedirectListener;
-        private string RedirectTag = "TargetRedirect";
-        private IMyRemoteControl RemoteControl;
-        private bool RunPerm, Run, ShootOn, ShootNScoot;
-        private MySelector Selector;
-        private double shootAngle = -1;
-        private double shootDisplacement = -1;
-        private int ShootTime;
-        private double Speed = 80;
-        private bool Startup = true;
-        private ThirdsTimer StateTimer;
-        private MyDetectedEntityInfo Target, Target2, Obstacle;
-        private Vector3D TargetAcc = Vector3D.Zero;
-        private Vector3D TargetJrk = Vector3D.Zero;
+        private Vector3D _targetPos = Vector3D.Zero;
+        private Vector3D _targetVel = Vector3D.Zero;
 
-        private Vector3D TargetPos = Vector3D.Zero;
-        private Vector3D TargetVel = Vector3D.Zero;
-
-        private Dictionary<MyDetectedEntityInfo, float> temp;
-        private List<IMyTerminalBlock> TempTermBlocks = new List<IMyTerminalBlock>();
-        private List<MyDetectedEntityInfo> Threats, Obstacles;
-        private MyThrustDriver ThrustDriver;
-        private double Tolerance = .01;
-        private ulong TotalTime;
-        private int TravelTime;
-        private Vector3D Waypoint = Vector3D.Zero; // Changed from Center to Waypoint
-        private double WaypointRange = 100; // Distance to consider waypoint "reached"
-
-        Vector3D lastThrustTarget = Vector3D.Zero;
-        Vector3D currentThrustTarget = Vector3D.Zero;
-        Vector3D lastGyroTangent = Vector3D.Zero;
-        Vector3D currentGyroTangent = Vector3D.Zero;
-        Vector3D lastGyroNormal = Vector3D.Zero;
-        Vector3D currentGyroNormal = Vector3D.Zero;
-        int movementUpdateTick = 0;
-
+        private Dictionary<MyDetectedEntityInfo, float> _temp;
+        private List<IMyTerminalBlock> _tempTermBlocks = new List<IMyTerminalBlock>();
+        private List<MyDetectedEntityInfo> _threats, _obstacles;
+        private MyThrustDriver _thrustDriver;
+        private double _tolerance = .01;
+        private ulong _totalTime;
+        private int _travelTime;
+        private Vector3D _waypoint = Vector3D.Zero; // Changed from Center to Waypoint
+        
         public Program()
         {
             Runtime.UpdateFrequency = UpdateFrequency.Update1;
-            MyWcApi = new WcPbApi();
-            MyWcApi.Activate(Me);
-            MyShApi = new ShPbApi(Me);
-            display = new DisplayManager();
+            _myWcApi = new WcPbApi();
+            _myWcApi.Activate(Me);
+            _myShApi = new ShPbApi(Me);
+            _display = new DisplayManager();
             if (Me.CustomData == "")
                 BasicConfig();
             Config();
@@ -159,70 +135,70 @@ namespace IngameScript
         public void Config()
         {
             MyIniParseResult result;
-            if (!Ini.TryParse(Me.CustomData, out result))
+            if (!_ini.TryParse(Me.CustomData, out result))
                 throw new Exception(result.ToString());
-            Controllers1D = new List<PID>
+            _controllers1D = new List<Pid>
             {
-                new PID(Ini, "Yaw", this),
-                new PID(Ini, "Pitch", this),
-                new PID(Ini, "Roll", this),
-                new PID(Ini, "E1Range", this),
-                new PID(Ini, "F1Range", this),
-                new PID(Ini, "Oversteer", this),
-                new PID(Ini, "WaypointRange", this), // Renamed from MaxCd
-                new PID(Ini, "E2Range", this)
+                new Pid(_ini, "Yaw"),
+                new Pid(_ini, "Pitch"),
+                new Pid(_ini, "Roll"),
+                new Pid(_ini, "E1Range"),
+                new Pid(_ini, "F1Range"),
+                new Pid(_ini, "Oversteer"),
+                new Pid(_ini, "WaypointRange"), // Renamed from MaxCd
+                new Pid(_ini, "E2Range")
             };
-            Controllers3D = new List<PI3D>
+            _controllers3D = new List<Pi3D>
             {
-                new PI3D(Ini, "Thrust", this)
+                new Pi3D(_ini, "Thrust")
             };
-            EngageRange = Ini.Get("Settings", "EngageRange").ToDouble();
-            LoiterRange = Ini.Get("Settings", "LoiterRange").ToDouble();
-            TravelTime = Ini.Get("Timing", "Travel").ToInt32();
-            LeadTime = Ini.Get("Timing", "Lead").ToInt32();
-            ShootTime = Ini.Get("Timing", "Shoot").ToInt32();
-            FollowThroughTime = Ini.Get("Timing", "FollowThrough").ToInt32();
-            EvadeTime = Ini.Get("Timing", "Evade").ToInt32();
-            MinFriendlyRange = Ini.Get("Settings", "MinFriendlyRange").ToDouble();
-            Counter = Ini.Get("Settings", "Counter").ToInt64();
-            Channel = Ini.Get("Settings", "Channel").ToString();
+            _engageRange = _ini.Get("Settings", "EngageRange").ToDouble();
+            _ini.Get("Settings", "LoiterRange").ToDouble();
+            _travelTime = _ini.Get("Timing", "Travel").ToInt32();
+            _leadTime = _ini.Get("Timing", "Lead").ToInt32();
+            _shootTime = _ini.Get("Timing", "Shoot").ToInt32();
+            _followThroughTime = _ini.Get("Timing", "FollowThrough").ToInt32();
+            _ini.Get("Timing", "Evade").ToInt32();
+            _minFriendlyRange = _ini.Get("Settings", "MinFriendlyRange").ToDouble();
+            _ini.Get("Settings", "Counter").ToInt64();
+            _channel = _ini.Get("Settings", "Channel").ToString();
 
             // Parse GPS waypoint if provided
-            var gpsString = Ini.Get("Settings", "Waypoint").ToString();
+            var gpsString = _ini.Get("Settings", "Waypoint").ToString();
             if (!string.IsNullOrEmpty(gpsString))
-                ParseGPS(gpsString);
+                ParseGps(gpsString);
             else
-                HasWaypoint = false;
+                _hasWaypoint = false;
 
-            WaypointRange = Ini.Get("Settings", "WaypointRange").ToDouble();
-            Speed = Ini.Get("Settings", "Speed").ToDouble();
-            JerkComp = Ini.Get("Settings", "JerkComp").ToDouble();
-            MissileTolerance = Ini.Get("Settings", "MissileTolerance").ToDouble();
-            var kExposure = Ini.Get("Priority", "kExposure").ToDouble();
-            var kSize = Ini.Get("Priority", "kSize").ToDouble();
-            var kThreat = Ini.Get("Priority", "kThreat").ToDouble();
-            Selector = new MySelector(kExposure, kSize, kThreat, Waypoint, this);
-            Tolerance = Ini.Get("Settings", "Tolerance").ToDouble();
-            ShootNScoot = Ini.Get("Settings", "ShootNScoot").ToBoolean();
-            Ini.Clear();
-            TempTermBlocks.Clear();
-            TempTermBlocks = new List<IMyTerminalBlock>();
-            GridTerminalSystem.GetBlocksOfType<IMyRemoteControl>(TempTermBlocks);
-            RemoteControl = TempTermBlocks.First() as IMyRemoteControl;
-            GyroDriver = new MyGyroDriver(Controllers1D[0], Controllers1D[1], Controllers1D[2], GridTerminalSystem,
-                RemoteControl, this);
-            ThrustDriver = new MyThrustDriver(Controllers3D[0], GridTerminalSystem, RemoteControl, this);
-            Comms = new DroneCommsObject(Channel, IGC);
-            RedirectTag = Ini.Get("Settings", "RedirectTag").ToString();
-            if (string.IsNullOrEmpty(RedirectTag)) RedirectTag = "TargetRedirect";
-            AllowRedirect = Ini.Get("Settings", "AllowRedirect").ToBoolean();
-            RedirectListener = IGC.RegisterBroadcastListener(RedirectTag);
+            _ini.Get("Settings", "WaypointRange").ToDouble();
+            _speed = _ini.Get("Settings", "Speed").ToDouble();
+            _jerkComp = _ini.Get("Settings", "JerkComp").ToDouble();
+            _missileTolerance = _ini.Get("Settings", "MissileTolerance").ToDouble();
+            var kExposure = _ini.Get("Priority", "kExposure").ToDouble();
+            var kSize = _ini.Get("Priority", "kSize").ToDouble();
+            var kThreat = _ini.Get("Priority", "kThreat").ToDouble();
+            _selector = new MySelector(kExposure, kSize, kThreat, _waypoint, this);
+            _tolerance = _ini.Get("Settings", "Tolerance").ToDouble();
+            _shootNScoot = _ini.Get("Settings", "ShootNScoot").ToBoolean();
+            _ini.Clear();
+            _tempTermBlocks.Clear();
+            _tempTermBlocks = new List<IMyTerminalBlock>();
+            GridTerminalSystem.GetBlocksOfType<IMyRemoteControl>(_tempTermBlocks);
+            _remoteControl = _tempTermBlocks.First() as IMyRemoteControl;
+            _gyroDriver = new MyGyroDriver(_controllers1D[0], _controllers1D[1], _controllers1D[2], GridTerminalSystem,
+                _remoteControl);
+            _thrustDriver = new MyThrustDriver(_controllers3D[0], GridTerminalSystem, _remoteControl);
+            _comms = new DroneCommsObject(_channel, IGC);
+            _redirectTag = _ini.Get("Settings", "RedirectTag").ToString();
+            if (string.IsNullOrEmpty(_redirectTag)) _redirectTag = "TargetRedirect";
+            _allowRedirect = _ini.Get("Settings", "AllowRedirect").ToBoolean();
+            _redirectListener = IGC.RegisterBroadcastListener(_redirectTag);
             SetStateRing();
             GetWeapons();
         }
 
         // GPS parsing method
-        public void ParseGPS(string gpsString)
+        public void ParseGps(string gpsString)
         {
             try
             {
@@ -233,128 +209,48 @@ namespace IngameScript
                     var x = double.Parse(parts[2]);
                     var y = double.Parse(parts[3]);
                     var z = double.Parse(parts[4]);
-                    Waypoint = new Vector3D(x, y, z);
-                    HasWaypoint = true;
-                    display.AddDebugInfo($"Waypoint set to: {Waypoint}");
+                    _waypoint = new Vector3D(x, y, z);
+                    _hasWaypoint = true;
+                    _display.AddDebugInfo($"Waypoint set to: {_waypoint}");
                 }
                 else
                 {
-                    HasWaypoint = false;
-                    display.AddDebugInfo("Invalid GPS format");
+                    _hasWaypoint = false;
+                    _display.AddDebugInfo("Invalid GPS format");
                 }
             }
             catch
             {
-                HasWaypoint = false;
-                display.AddDebugInfo("Failed to parse GPS coordinates");
+                _hasWaypoint = false;
+                _display.AddDebugInfo("Failed to parse GPS coordinates");
             }
         }
 
         public void SetStateRing()
         {
-            Action TravelOSR = delegate { StateTimer = new ThirdsTimer(TravelTime * 60); };
-            Action TravelOSF = delegate { StateTimer.Reset(); };
-            Action LeadOSR = delegate { StateTimer = new ThirdsTimer(LeadTime * 60); };
-            Action LeadOSF = delegate { StateTimer.Reset(); };
-            Action ShootOSR = delegate
+            Action travelOsr = delegate { _stateTimer = new ThirdsTimer(_travelTime * 60); };
+            Action travelOsf = delegate { _stateTimer.Reset(); };
+            Action leadOsr = delegate { _stateTimer = new ThirdsTimer(_leadTime * 60); };
+            Action leadOsf = delegate { _stateTimer.Reset(); };
+            Action shootOsr = delegate
             {
-                StateTimer = new ThirdsTimer(ShootTime * 60);
-                ShootOn = true;
+                _stateTimer = new ThirdsTimer(_shootTime * 60);
+                _shootOn = true;
             };
-            Action ShootOSF = delegate
+            Action shootOsf = delegate
             {
-                StateTimer.Reset();
-                ShootOn = false;
+                _stateTimer.Reset();
+                _shootOn = false;
             };
-            Action FollowThroughOSR = delegate { StateTimer = new ThirdsTimer(FollowThroughTime * 60); };
-            Action FollowThroughOSF = delegate { StateTimer.Reset(); };
+            Action followThroughOsr = delegate { _stateTimer = new ThirdsTimer(_followThroughTime * 60); };
+            Action followThroughOsf = delegate { _stateTimer.Reset(); };
 
-            Navigation.Add("Travel", TravelOSR, Travel, TravelOSF);
-            Navigation.Add("Lead", LeadOSR, Lead, LeadOSF);
-            Navigation.Add("Shoot", ShootOSR, Shoot, ShootOSF);
-            Navigation.Add("FollowThrough", FollowThroughOSR, FollowThrough, FollowThroughOSF);
+            _navigation.Add("Travel", travelOsr, Travel, travelOsf);
+            _navigation.Add("Lead", leadOsr, Lead, leadOsf);
+            _navigation.Add("Shoot", shootOsr, Shoot, shootOsf);
+            _navigation.Add("FollowThrough", followThroughOsr, FollowThrough, followThroughOsf);
             // Removed Evade - now cycles: Travel -> Lead -> Shoot -> FollowThrough -> Travel
-            Navigation.Start();
-        }
-
-        // Performance monitoring methods
-        private void StartPerformanceTimer(bool reset = false)
-        {
-            if (reset) perfStartTime = DateTime.Now;
-        }
-
-        private void UpdatePerformanceData(string methodName)
-        {
-            var instructions = Runtime.CurrentInstructionCount;
-            var runtime = (DateTime.Now - perfStartTime).TotalMilliseconds;
-
-            if (!perfMethods.ContainsKey(methodName))
-            {
-                perfMethods[methodName] = 0;
-                perfKnownKeys.Add(methodName);
-            }
-
-            perfMethods[methodName] = instructions;
-
-            // Update frame-level stats when completing a full cycle (Count == 0, which means we just reset from 4)
-            // This happens after case 4 increments Count to 5, then Count resets to 0
-            if (Count == 0)
-            {
-                perfIndex = perfIndex >= 99 ? 0 : perfIndex + 1;
-
-                if (instructions > maxInstructions)
-                    maxInstructions = instructions;
-                perfInstructions[perfIndex] = instructions;
-
-                if (runtime > maxRuntime)
-                    maxRuntime = runtime;
-                perfRuntimes[perfIndex] = runtime;
-
-                // Update the performance display data
-                perfData.Clear();
-                perfData.Append(FormatPerfData());
-            }
-        }
-
-        private string FormatPerfData()
-        {
-            var sb = new StringBuilder();
-
-            sb.AppendLine($"Instructions: {Runtime.CurrentInstructionCount} / {Runtime.MaxInstructionCount}");
-            sb.AppendLine($"Max Instructions: {maxInstructions} / {Runtime.MaxInstructionCount}");
-
-            if (perfInstructions.Count > 0)
-            {
-                var avgInstr = perfInstructions.Where(x => x > 0).DefaultIfEmpty(0).Average();
-                sb.AppendLine($"Avg Instructions: {Math.Floor(avgInstr)} / {Runtime.MaxInstructionCount}");
-            }
-
-            sb.AppendLine();
-            sb.AppendLine($"Last Runtime: {Runtime.LastRunTimeMs:N2} ms");
-            sb.AppendLine($"Max Runtime: {maxRuntime:N4} ms");
-
-            if (perfRuntimes.Count > 0)
-            {
-                var avgRuntime = perfRuntimes.Where(x => x > 0).DefaultIfEmpty(0).Average();
-                sb.AppendLine($"Avg Runtime: {avgRuntime:N3} ms");
-            }
-
-            sb.AppendLine();
-            sb.AppendLine("Instructions per Method:");
-
-            foreach (var name in perfKnownKeys)
-            {
-                var val = perfMethods.ContainsKey(name) ? perfMethods[name] : 0;
-                sb.AppendLine($"- {name}: {val}");
-            }
-
-            // Add some useful diagnostics
-            sb.AppendLine();
-            sb.AppendLine($"Count Cycle: {Count}");
-            sb.AppendLine($"State: {Navigation.Name()}");
-            sb.AppendLine($"Total Time: {TotalTime}");
-
-            return sb.ToString();
+            _navigation.Start();
         }
 
         public void Main(string argument, UpdateType updateSource)
@@ -362,88 +258,85 @@ namespace IngameScript
             // Handle GPS argument input
             if (!string.IsNullOrEmpty(argument) && argument.StartsWith("GPS:"))
             {
-                ParseGPS(argument);
-                display.UpdateDisplay();
-                Echo(display.GetDisplayContent());
+                ParseGps(argument);
+                _display.UpdateDisplay();
+                Echo(_display.GetDisplayContent());
                 return;
             }
 
-            if (Run)
+            if (_run)
             {
-                TotalTime++;
-                StateTimer.Tick(true);
+                _totalTime++;
+                _stateTimer.Tick(true);
 
                 // The efficient execution pattern from the old script
-                if (Count % 3 == 0)
+                if (_count % 3 == 0)
                 {
-                    Navigation.Run();
+                    _navigation.Run();
                 }
-                else if (Count % 3 == 1)
+                else if (_count % 3 == 1)
                 {
-                    ThrustDriver.Run();
-                    GyroDriver.Run();
+                    _thrustDriver.Run();
+                    _gyroDriver.Run();
                 }
-                else if (Count == 2)
+                else if (_count == 2)
                 {
-                    Target = PickTarget();
+                    _target = PickTarget();
                 }
-                else if (Count == 5)
+                else if (_count == 5)
                 {
                     AssignTarget();
                     ShootMissiles();
                 }
-                else if (Count == 8)
+                else if (_count == 8)
                 {
                     CheckMessages();
                 }
 
                 // Only update display data every 9th tick (when Count resets to 0)
-                if (Count == 0)
+                if (_count == 0)
                 {
                     UpdateDisplayData();
-                    display.UpdateDisplay();
-                    Echo(display.GetDisplayContent());
+                    _display.UpdateDisplay();
+                    Echo(_display.GetDisplayContent());
                 }
 
-                Count++;
-                if (Count >= 9)
-                {
-                    Count = 0;
-                }
+                _count++;
+                if (_count >= 9) _count = 0;
             }
             else
             {
                 // Standby mode - update every tick since it's lightweight
-                display.Clear();
-                display.AddStatusInfo("Drone standing by.");
-                display.AddStatusInfo("Run Permission: " + RunPerm.ToString());
-                display.AddStatusInfo("Launch in: " + Countdown.ToString("0.0") + " seconds");
+                _display.Clear();
+                _display.AddStatusInfo("Drone standing by.");
+                _display.AddStatusInfo("Run Permission: " + _runPerm);
+                _display.AddStatusInfo("Launch in: " + _countdown.ToString("0.0") + " seconds");
 
-                string message = Comms.RecieveMessages();
-                Comms.ClearMessages();
-                display.AddStatusInfo("Message: " + message);
+                var message = _comms.RecieveMessages();
+                _comms.ClearMessages();
+                _display.AddStatusInfo("Message: " + message);
 
-                display.UpdateDisplay();
-                Echo(display.GetDisplayContent());
+                _display.UpdateDisplay();
+                Echo(_display.GetDisplayContent());
 
-                if (message == "Begin" && !Run && !RunPerm)
+                if (message == "Begin" && !_run && !_runPerm)
                 {
                     Config();
-                    Countdown = new Random((int)Me.EntityId).Next(1, 20);
-                    RunPerm = true;
+                    _countdown = new Random((int)Me.EntityId).Next(1, 20);
+                    _runPerm = true;
                 }
-                else if (!string.IsNullOrEmpty(argument) && !Run && !RunPerm)
+                else if (!string.IsNullOrEmpty(argument) && !_run && !_runPerm)
                 {
-                    Comms.SendMessage(argument);
+                    _comms.SendMessage(argument);
                     Config();
-                    Countdown = new Random((int)Me.EntityId).Next(1, 5);
-                    RunPerm = true;
+                    _countdown = new Random((int)Me.EntityId).Next(1, 5);
+                    _runPerm = true;
                 }
 
-                if (RunPerm && Countdown > 0 && !Run)
-                    Countdown -= 1.0f / 60.0f;
-                else if (RunPerm && Countdown <= 0 && !Run)
-                    Run = true;
+                if (_runPerm && _countdown > 0 && !_run)
+                    _countdown -= 1.0f / 60.0f;
+                else if (_runPerm && _countdown <= 0 && !_run)
+                    _run = true;
             }
         }
 
@@ -451,42 +344,40 @@ namespace IngameScript
         private void UpdateDisplayData()
         {
             // Core status information
-            var currentWcFocus = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
-            var targetName = currentWcFocus.EntityId != 0 ? currentWcFocus.Name : Target.Name ?? "None";
-            display.SetTargetInfo(targetName);
-            display.SetCurrentMode(Navigation.Name() + " " + StateTimer.Acc);
-            display.SetShieldInfo(MyShApi.GetShieldPercent().ToString("P0"));
+            var currentWcFocus = _myWcApi.GetAiFocus(Me.CubeGrid.EntityId, 0);
+            var targetName = currentWcFocus.EntityId != 0 ? currentWcFocus.Name : _target.Name ?? "None";
+            _display.SetTargetInfo(targetName);
+            _display.SetCurrentMode(_navigation.Name() + " " + _stateTimer.Acc);
+            _display.SetShieldInfo(_myShApi.GetShieldPercent().ToString("P0"));
 
             // Waypoint information
-            if (HasWaypoint)
+            if (_hasWaypoint)
             {
-                var distToWaypoint = (Waypoint - Me.CubeGrid.GetPosition()).Length();
-                display.SetWaypointDistance(distToWaypoint);
+                var distToWaypoint = (_waypoint - Me.CubeGrid.GetPosition()).Length();
+                _display.SetWaypointDistance(distToWaypoint);
             }
 
             // Shooting data
-            if (Navigation.Name() == "Shoot" || Navigation.Name() == "Lead")
-            {
-                display.SetShootingData(shootAngle, shootDisplacement);
-            }
+            if (_navigation.Name() == "Shoot" || _navigation.Name() == "Lead")
+                _display.SetShootingData(_shootAngle, _shootDisplacement);
 
             // Proper performance tracking like Isy's script
             UpdatePerformanceTracking();
 
             var perfData = FormatPerformanceData();
-            display.SetPerformanceData(perfData);
+            _display.SetPerformanceData(perfData);
         }
 
         private void UpdatePerformanceTracking()
         {
             // Track runtime over time like Isy's script
-            double currentRuntime = Runtime.LastRunTimeMs;
+            var currentRuntime = Runtime.LastRunTimeMs;
 
-            runtimeIndex = runtimeIndex >= 99 ? 0 : runtimeIndex + 1;
-            runtimes[runtimeIndex] = currentRuntime;
+            _runtimeIndex = _runtimeIndex >= 99 ? 0 : _runtimeIndex + 1;
+            Runtimes[_runtimeIndex] = currentRuntime;
 
-            if (currentRuntime > maxRuntime)
-                maxRuntime = currentRuntime;
+            if (currentRuntime > _maxRuntime)
+                _maxRuntime = currentRuntime;
         }
 
         private string FormatPerformanceData()
@@ -495,83 +386,76 @@ namespace IngameScript
 
             // Current tick info
             sb.AppendLine($"Instructions: {Runtime.CurrentInstructionCount} / {Runtime.MaxInstructionCount}");
-            sb.AppendLine($"Max Instructions: {maxInstructions} / {Runtime.MaxInstructionCount}");
+            sb.AppendLine($"Max Instructions: {_maxInstructions} / {Runtime.MaxInstructionCount}");
 
-            if (perfInstructions.Count > 0)
+            if (_perfInstructions.Count > 0)
             {
-                var avgInstr = perfInstructions.Where(x => x > 0).DefaultIfEmpty(0).Average();
+                var avgInstr = _perfInstructions.Where(x => x > 0).DefaultIfEmpty(0).Average();
                 sb.AppendLine($"Avg Instructions: {Math.Floor(avgInstr)} / {Runtime.MaxInstructionCount}");
             }
 
             sb.AppendLine();
 
             // Runtime tracking with proper averaging
-            double currentRuntime = Runtime.LastRunTimeMs;
+            var currentRuntime = Runtime.LastRunTimeMs;
 
             // Update runtime samples
-            runtimeIndex = runtimeIndex >= 59 ? 0 : runtimeIndex + 1;
-            runtimeSamples[runtimeIndex] = currentRuntime;
+            _runtimeIndex = _runtimeIndex >= 59 ? 0 : _runtimeIndex + 1;
+            _runtimeSamples[_runtimeIndex] = currentRuntime;
 
             // Track max
-            if (currentRuntime > maxRuntime)
-                maxRuntime = currentRuntime;
+            if (currentRuntime > _maxRuntime)
+                _maxRuntime = currentRuntime;
 
             // Calculate average
-            double avgRuntime = runtimeSamples.Where(x => x > 0).DefaultIfEmpty(0).Average();
+            var avgRuntime = _runtimeSamples.Where(x => x > 0).DefaultIfEmpty(0).Average();
 
             sb.AppendLine($"Last Runtime: {currentRuntime:N3} ms");
-            sb.AppendLine($"Max Runtime: {maxRuntime:N3} ms");
+            sb.AppendLine($"Max Runtime: {_maxRuntime:N3} ms");
             sb.AppendLine($"Avg Runtime: {avgRuntime:N3} ms");
 
             sb.AppendLine();
             sb.AppendLine("Instructions per Method:");
 
-            foreach (var name in perfKnownKeys)
+            foreach (var name in _perfKnownKeys)
             {
-                var val = perfMethods.ContainsKey(name) ? perfMethods[name] : 0;
+                var val = _perfMethods.ContainsKey(name) ? _perfMethods[name] : 0;
                 sb.AppendLine($"- {name}: {val}");
             }
 
             // Add some useful diagnostics
             sb.AppendLine();
-            sb.AppendLine($"Count Cycle: {Count}");
-            sb.AppendLine($"State: {Navigation.Name()}");
-            sb.AppendLine($"Total Time: {TotalTime}");
+            sb.AppendLine($"Count Cycle: {_count}");
+            sb.AppendLine($"State: {_navigation.Name()}");
+            sb.AppendLine($"Total Time: {_totalTime}");
 
             return sb.ToString();
-        }
-
-        private void UpdateStandbyDisplay()
-        {
-            display.AddStatusInfo("Drone standing by.");
-            display.AddStatusInfo("Run Permission: " + RunPerm);
-            display.AddStatusInfo("Launch in: " + Countdown.ToString("0.0") + " seconds");
         }
 
         public void Travel()
         {
             LocateObjectives();
 
-            var vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
-            var vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
-            var vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
+            var vForward = _thrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
+            var vNmeRange = _target.Position - Me.CubeGrid.GetPosition();
+            var vFndrange = _obstacle.Position - Me.CubeGrid.GetPosition();
 
             // Use CONSISTENT range target - don't switch between Loiter and Engage
-            var targetRange = EngageRange; // Or LoiterRange - pick ONE and stick with it
+            var targetRange = _engageRange; // Or LoiterRange - pick ONE and stick with it
 
             // Simplified range control - primary goal
-            Controllers1D[3].Load(targetRange, vNmeRange.Length());
-            var rangeError = Controllers1D[3].Run();
+            _controllers1D[3].Load(targetRange, vNmeRange.Length());
+            var rangeError = _controllers1D[3].Run();
 
             // Friendly avoidance - secondary goal
-            Controllers1D[4].Load(0, Math.Exp(-vFndrange.Length() + MinFriendlyRange));
-            var avoidanceForce = Controllers1D[4].Run();
+            _controllers1D[4].Load(0, Math.Exp(-vFndrange.Length() + _minFriendlyRange));
+            var avoidanceForce = _controllers1D[4].Run();
 
             // Keep the original movement structure but with better balance
             var moveDirection = Vector3D.Zero;
 
             // Calculate all the forces like the original, but with better tuning
-            var eForward = Math.Max(0, (Speed - vForward.Length()) * 0.2); // Gentler forward thrust
+            var eForward = Math.Max(0, (_speed - vForward.Length()) * 0.2); // Gentler forward thrust
             var eNmeRange = rangeError * 1.0; // Reduced range control aggressiveness  
             var eFndrange = avoidanceForce;
             var eEvade = 0.5; // Much reduced orbital movement
@@ -580,12 +464,12 @@ namespace IngameScript
             if (double.IsNaN(eFndrange)) eFndrange = 0;
 
             // Apply forces using original logic (which was working)
-            if (!Startup)
+            if (!_startup)
             {
                 if (!double.IsNaN(vForward.X) && !vForward.IsZero())
                     moveDirection += Vector3D.Normalize(vForward) * eForward;
                 else
-                    moveDirection += ThrustDriver.ForwardBlock.WorldMatrix.Forward * eForward;
+                    moveDirection += _thrustDriver.ForwardBlock.WorldMatrix.Forward * eForward;
 
                 if (!double.IsNaN(vNmeRange.X) && !vNmeRange.IsZero())
                     moveDirection += Vector3D.Normalize(vNmeRange) * -eNmeRange; // Keep original sign
@@ -603,105 +487,104 @@ namespace IngameScript
             }
             else
             {
-                moveDirection = ThrustDriver.ForwardBlock.WorldMatrix.Forward;
+                moveDirection = _thrustDriver.ForwardBlock.WorldMatrix.Forward;
             }
 
             // Normalize and apply speed limit
             if (!moveDirection.IsZero()) moveDirection = Vector3D.Normalize(moveDirection);
 
             // Reduced speed for better control
-            var motionVector = moveDirection * (Speed * 0.7); // Reduced from full speed
-            ThrustDriver.Load(motionVector);
+            var motionVector = moveDirection * (_speed * 0.7); // Reduced from full speed
+            _thrustDriver.Load(motionVector);
 
             // Simplified orientation control
-            Controllers1D[5].Load(0, ThrustDriver.Error.Length());
-            var oversteer = Controllers1D[5].Run();
+            _controllers1D[5].Load(0, _thrustDriver.Error.Length());
+            var oversteer = _controllers1D[5].Run();
 
             var tangent = Vector3D.Zero;
-            if (ThrustDriver.ForwardBlock.GetShipSpeed() > Speed / 3) // Reduced startup threshold
-                Startup = false;
+            if (_thrustDriver.ForwardBlock.GetShipSpeed() > _speed / 3) // Reduced startup threshold
+                _startup = false;
 
-            if (!Startup)
+            if (!_startup)
             {
-                tangent = Vector3D.Normalize(vForward + Vector3D.Normalize(-ThrustDriver.Error) * oversteer);
-                var normal = Vector3D.Cross(vForward, Target.Position - Me.CubeGrid.GetPosition());
+                tangent = Vector3D.Normalize(vForward + Vector3D.Normalize(-_thrustDriver.Error) * oversteer);
+                var normal = Vector3D.Cross(vForward, _target.Position - Me.CubeGrid.GetPosition());
                 normal = Vector3D.Normalize(normal);
-                GyroDriver.Load(tangent, normal);
+                _gyroDriver.Load(tangent, normal);
             }
 
             // State transition logic - simplified
-            if ((StateTimer.Dn && !Target.IsEmpty()) ||
-                (!Target.IsEmpty() && ShootNScoot && MyWcApi.IsWeaponReadyToFire(MainWeapons.First())))
-                Navigation.Inc();
+            if ((_stateTimer.Dn && !_target.IsEmpty()) ||
+                (!_target.IsEmpty() && _shootNScoot && _myWcApi.IsWeaponReadyToFire(_mainWeapons.First())))
+                _navigation.Inc();
         }
 
         public void Lead()
         {
             LocateObjectives();
 
-            if (MainWeapons.Count == 0 || !MainWeapons.First().IsFunctional || Target.IsEmpty())
+            if (_mainWeapons.Count == 0 || !_mainWeapons.First().IsFunctional || _target.IsEmpty())
             {
                 Travel();
                 return;
             }
 
-            var currentRange = (Target.Position - Me.CubeGrid.GetPosition()).Length();
+            var currentRange = (_target.Position - Me.CubeGrid.GetPosition()).Length();
 
             // Targeting calculations with proper null checks
-            var timeDelta = (int)(TotalTime - LastTime);
-            LastPos = TargetPos;
+            var timeDelta = (int)(_totalTime - _lastTime);
+            _lastPos = _targetPos;
 
             // Add safety checks for WC API call
             Vector3D? predictedPos = null;
             try
             {
                 // Check if we have a valid weapon and target before calling WC API
-                if (MainWeapons.First() != null &&
-                    MainWeapons.First().IsFunctional &&
-                    Target.EntityId != 0 &&
-                    MainWepMap != null &&
-                    MainWepMap.Count > 0)
-                    predictedPos = MyWcApi.GetPredictedTargetPosition(MainWeapons.First(), Target.EntityId,
-                        MainWepMap.First().Value);
+                if (_mainWeapons.First() != null &&
+                    _mainWeapons.First().IsFunctional &&
+                    _target.EntityId != 0 &&
+                    _mainWepMap != null &&
+                    _mainWepMap.Count > 0)
+                    predictedPos = _myWcApi.GetPredictedTargetPosition(_mainWeapons.First(), _target.EntityId,
+                        _mainWepMap.First().Value);
             }
             catch (Exception ex)
             {
                 // Only echo errors occasionally to avoid spam
-                if (Count % 30 == 0)
-                    display.AddDebugInfo($"WC API Error: {ex.Message}");
+                if (_count % 30 == 0)
+                    _display.AddDebugInfo($"WC API Error: {ex.Message}");
                 predictedPos = null;
             }
 
             // Use predicted position if valid, otherwise fall back to actual target position
-            TargetPos = predictedPos ?? Target.Position;
+            _targetPos = predictedPos ?? _target.Position;
 
-            LastVel = TargetVel;
-            TargetVel = TargetPos - LastPos;
-            LastAcc = TargetAcc;
-            TargetAcc = TargetVel - LastVel;
-            LastJrk = TargetJrk;
-            TargetJrk = TargetAcc - LastAcc;
+            _lastVel = _targetVel;
+            _targetVel = _targetPos - _lastPos;
+            _lastAcc = _targetAcc;
+            _targetAcc = _targetVel - _lastVel;
+            _targetJrk = _targetAcc - _lastAcc;
 
-            Lpf.Enqueue(TargetJrk.Length());
-            if (Lpf.Count() > 15)
-                Lpf.Dequeue();
-            jerkLpfVector = Vector3D.Zero;
-            foreach (var x in Lpf)
-                jerkLpfVector += x;
-            if (Lpf.Count() > 0)
-                jerkLpfVector = jerkLpfVector / Lpf.Count();
+            _lpf.Enqueue(_targetJrk.Length());
+            if (_lpf.Count() > 15)
+                _lpf.Dequeue();
+            _jerkLpfVector = Vector3D.Zero;
+            foreach (var x in _lpf)
+                _jerkLpfVector += x;
+            if (_lpf.Count() > 0)
+                _jerkLpfVector = _jerkLpfVector / _lpf.Count();
 
             // CONSISTENT movement - use same logic as Travel() but with EngageRange
-            var vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
-            var vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
-            var vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
+            var vForward = _thrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
+            var vNmeRange = _target.Position - Me.CubeGrid.GetPosition();
+            var vFndrange = _obstacle.Position - Me.CubeGrid.GetPosition();
 
             // Same range control as Travel() - NO SWITCHING
-            Controllers1D[3].Load(EngageRange, vNmeRange.Length());
-            var rangeError = Controllers1D[3].Run();
+            _controllers1D[3].Load(_engageRange, vNmeRange.Length());
+            var rangeError = _controllers1D[3].Run();
 
-            Controllers1D[4].Load(0, Math.Exp(-vFndrange.Length() + MinFriendlyRange));
-            var avoidanceForce = Controllers1D[4].Run();
+            _controllers1D[4].Load(0, Math.Exp(-vFndrange.Length() + _minFriendlyRange));
+            var avoidanceForce = _controllers1D[4].Run();
 
             // Use the same balanced movement as Travel()
             var vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
@@ -720,7 +603,7 @@ namespace IngameScript
             if (!double.IsNaN(vForward.X) && !vForward.IsZero())
                 moveDirection += Vector3D.Normalize(vForward) * eForward;
             else
-                moveDirection += ThrustDriver.ForwardBlock.WorldMatrix.Forward * eForward;
+                moveDirection += _thrustDriver.ForwardBlock.WorldMatrix.Forward * eForward;
 
             if (!double.IsNaN(vNmeRange.X) && !vNmeRange.IsZero())
                 moveDirection += Vector3D.Normalize(vNmeRange) * -eNmeRange;
@@ -734,32 +617,32 @@ namespace IngameScript
             if (!moveDirection.IsZero()) moveDirection = Vector3D.Normalize(moveDirection);
 
             // Reduced speed for better control
-            var motionVector = moveDirection * Speed * 0.7; // Reduced from full speed
-            ThrustDriver.Load(motionVector);
+            var motionVector = moveDirection * _speed * 0.7; // Reduced from full speed
+            _thrustDriver.Load(motionVector);
 
             // Aiming logic (keep existing)
-            LeadPoint = Me.CubeGrid.GetPosition() - TargetPos;
-            if (JerkComp != 0)
-                LeadPoint += Math.Pow(vNmeRange.Length() * JerkComp, 3) * (1 / 6) * jerkLpfVector;
+            _leadPoint = Me.CubeGrid.GetPosition() - _targetPos;
+            if (_jerkComp != 0)
+                _leadPoint += Math.Pow(vNmeRange.Length() * _jerkComp, 3) * (1 / 6) * _jerkLpfVector;
 
-            var tangent = Vector3D.Normalize(LeadPoint);
+            var tangent = Vector3D.Normalize(_leadPoint);
             var normal = Vector3D.Zero;
-            GyroDriver.Load(tangent, normal);
+            _gyroDriver.Load(tangent, normal);
 
             // Add safety check for weapon ready state
             var weaponReady = false;
             try
             {
-                if (MainWeapons.First() != null && MainWeapons.First().IsFunctional)
-                    weaponReady = MyWcApi.IsWeaponReadyToFire(MainWeapons.First());
+                if (_mainWeapons.First() != null && _mainWeapons.First().IsFunctional)
+                    weaponReady = _myWcApi.IsWeaponReadyToFire(_mainWeapons.First());
             }
             catch
             {
                 weaponReady = false;
             }
 
-            if (StateTimer.Dn || !weaponReady)
-                Navigation.Inc();
+            if (_stateTimer.Dn || !weaponReady)
+                _navigation.Inc();
         }
 
         public void Shoot()
@@ -767,13 +650,13 @@ namespace IngameScript
             Lead();
 
             var found = LocateObjectives();
-            var targetVec = LeadPoint;
+            var targetVec = _leadPoint;
             targetVec = Vector3D.Normalize(targetVec);
-            var aimVector = ThrustDriver.ForwardBlock.WorldMatrix.Forward;
+            var aimVector = _thrustDriver.ForwardBlock.WorldMatrix.Forward;
             var angle = Math.Abs(Math.Acos(Vector3D.Dot(targetVec, aimVector)) - MathHelper.Pi);
-            var displ = angle * (Target.Position - Me.WorldMatrix.Translation).Length();
-            shootAngle = MathHelper.ToDegrees(angle);
-            shootDisplacement = displ;
+            var displ = angle * (_target.Position - Me.WorldMatrix.Translation).Length();
+            _shootAngle = MathHelper.ToDegrees(angle);
+            _shootDisplacement = displ;
 
             try
             {
@@ -781,16 +664,16 @@ namespace IngameScript
                 var shouldShoot = false;
 
                 // Primary condition: Good alignment and low jerk
-                if (ShootOn && displ < Tolerance && jerkLpfVector.Length() < 4)
+                if (_shootOn && displ < _tolerance && _jerkLpfVector.Length() < 4)
                     shouldShoot = true;
                 // Secondary condition: Acceptable alignment with very low jerk (for when movement is steady)
-                else if (ShootOn && displ < Tolerance * 2 && jerkLpfVector.Length() < 1.5)
+                else if (_shootOn && displ < _tolerance * 2 && _jerkLpfVector.Length() < 1.5)
                     shouldShoot = true;
                 // Tertiary condition: WeaponCore thinks we're aligned (trust WC's calculations)
-                else if (ShootOn && MainWeapons.Count > 0 && MainWepMap != null && MainWepMap.Count > 0)
+                else if (_shootOn && _mainWeapons.Count > 0 && _mainWepMap != null && _mainWepMap.Count > 0)
                     try
                     {
-                        if (MyWcApi.IsTargetAligned(MainWeapons.First(), Target.EntityId, MainWepMap.First().Value))
+                        if (_myWcApi.IsTargetAligned(_mainWeapons.First(), _target.EntityId, _mainWepMap.First().Value))
                             shouldShoot = true;
                     }
                     catch
@@ -799,77 +682,73 @@ namespace IngameScript
                     }
 
                 if (shouldShoot)
-                    foreach (var weapon in MainWeapons)
+                    foreach (var weapon in _mainWeapons)
                         if (weapon.IsFunctional)
-                            MyWcApi.FireWeaponOnce(weapon);
+                            _myWcApi.FireWeaponOnce(weapon);
             }
             catch (Exception e)
             {
-                display.AddDebugInfo("Shoot error: " + e.Message);
+                _display.AddDebugInfo("Shoot error: " + e.Message);
             }
 
-            if (StateTimer.Dn || !MyWcApi.IsWeaponReadyToFire(MainWeapons.First()))
-                Navigation.Inc();
+            if (_stateTimer.Dn || !_myWcApi.IsWeaponReadyToFire(_mainWeapons.First()))
+                _navigation.Inc();
         }
 
         public void FollowThrough()
         {
             Lead();
 
-            if (StateTimer.Dn)
-                Navigation.Inc();
+            if (_stateTimer.Dn)
+                _navigation.Inc();
         }
 
         public MyDetectedEntityInfo PickTarget()
         {
-            var lastId = Target.EntityId;
+            var lastId = _target.EntityId;
             var defaultEnt = new MyDetectedEntityInfo();
 
             // FIRST: Check if WeaponCore has an AI focus - this is GOD
-            var wcFocus = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
+            var wcFocus = _myWcApi.GetAiFocus(Me.CubeGrid.EntityId, 0);
             if (wcFocus.EntityId != 0)
             {
                 // Only add debug info if target changed
                 if (wcFocus.EntityId != lastId)
-                {
-                    display.AddDebugInfo($"Using WC AI Focus: {wcFocus.Name} (ID: {wcFocus.EntityId})");
-                }
+                    _display.AddDebugInfo($"Using WC AI Focus: {wcFocus.Name} (ID: {wcFocus.EntityId})");
 
                 // Reset PID controllers if target changed
                 if (wcFocus.EntityId != lastId)
-                    foreach (var controller in Controllers1D)
+                    foreach (var controller in _controllers1D)
                         controller.Reset();
 
                 return wcFocus; // WC AI focus is absolute priority
             }
 
             // SECOND: Check for priority target from communications
-            if (PriorityTarget != 0)
+            if (_priorityTarget != 0)
             {
-                if (Threats.Count == 0)
+                if (_threats.Count == 0)
                 {
-                    if (Obstacles.Count == 0)
+                    if (_obstacles.Count == 0)
                         return defaultEnt;
-                    return Obstacles.First();
+                    return _obstacles.First();
                 }
 
-                temp?.Clear();
-                temp = new Dictionary<MyDetectedEntityInfo, float>();
-                MyWcApi.GetSortedThreats(MainWeapons.First(), temp);
+                _temp?.Clear();
+                _temp = new Dictionary<MyDetectedEntityInfo, float>();
+                _myWcApi.GetSortedThreats(_mainWeapons.First(), _temp);
 
                 // Look for the priority target in the threats list
-                foreach (var target in temp)
-                    if (target.Key.EntityId == PriorityTarget)
+                foreach (var target in _temp)
+                    if (target.Key.EntityId == _priorityTarget)
                     {
                         // Only add debug info if target changed
                         if (target.Key.EntityId != lastId)
-                        {
-                            display.AddDebugInfo(
+                            _display.AddDebugInfo(
                                 $"Using Priority Target: {target.Key.Name} (ID: {target.Key.EntityId})");
-                        }
 
                         if (target.Key.EntityId != lastId)
-                            foreach (var controller in Controllers1D)
+                            foreach (var controller in _controllers1D)
                                 controller.Reset();
 
                         return target.Key;
@@ -877,38 +756,38 @@ namespace IngameScript
             }
 
             // THIRD: Fall back to automatic selection only if no WC focus and no priority
-            if (Threats.Count == 0)
-                if (Obstacles.Count == 0)
+            if (_threats.Count == 0)
+                if (_obstacles.Count == 0)
                     return defaultEnt;
                 else
-                    return Obstacles.First();
+                    return _obstacles.First();
 
-            temp?.Clear();
-            temp = new Dictionary<MyDetectedEntityInfo, float>();
-            MyWcApi.GetSortedThreats(MainWeapons.First(), temp);
-            Selector.GetCoT(temp);
-            Selector.GetValues(temp);
+            _temp?.Clear();
+            _temp = new Dictionary<MyDetectedEntityInfo, float>();
+            _myWcApi.GetSortedThreats(_mainWeapons.First(), _temp);
+            _selector.GetCoT(_temp);
+            _selector.GetValues(_temp);
 
             double closestObstacle = 1000000;
-            foreach (var obstacle in Threats)
+            foreach (var obstacle in _threats)
             {
                 var dist = obstacle.Position - Me.CubeGrid.GetPosition();
                 if (dist.Length() < closestObstacle)
                 {
                     closestObstacle = dist.Length();
-                    Obstacle = obstacle;
+                    _obstacle = obstacle;
                 }
             }
 
-            var newTarget = Selector.SelectTarget();
+            var newTarget = _selector.SelectTarget();
 
             if (newTarget.EntityId != lastId)
             {
-                foreach (var controller in Controllers1D)
+                foreach (var controller in _controllers1D)
                     controller.Reset();
 
                 // Only add debug info when target actually changes
-                display.AddDebugInfo($"Auto-selected target: {newTarget.Name} (ID: {newTarget.EntityId})");
+                _display.AddDebugInfo($"Auto-selected target: {newTarget.Name} (ID: {newTarget.EntityId})");
             }
 
             return newTarget;
@@ -917,45 +796,45 @@ namespace IngameScript
         public bool LocateObjectives()
         {
             var found = false;
-            temp?.Clear();
-            temp = new Dictionary<MyDetectedEntityInfo, float>();
+            _temp?.Clear();
+            _temp = new Dictionary<MyDetectedEntityInfo, float>();
             //check if the main gun still exists
             /*   foreach (var weapon in MainWeapons)
                    if (!weapon.IsFunctional)
                        MainWeapons.Remove(weapon); */
 
             // Safety check for weapons
-            if (MainWeapons.Count == 0)
+            if (_mainWeapons.Count == 0)
             {
                 GetWeapons(); // Try to reload weapons
-                if (MainWeapons.Count == 0)
+                if (_mainWeapons.Count == 0)
                     return false; // No weapons available
             }
 
             // Remove broken weapons
-            for (var i = MainWeapons.Count - 1; i >= 0; i--)
-                if (!MainWeapons[i].IsFunctional)
-                    MainWeapons.RemoveAt(i);
+            for (var i = _mainWeapons.Count - 1; i >= 0; i--)
+                if (!_mainWeapons[i].IsFunctional)
+                    _mainWeapons.RemoveAt(i);
 
-            if (MainWeapons.Count == 0)
+            if (_mainWeapons.Count == 0)
                 return false;
-            MyWcApi.GetSortedThreats(MainWeapons.First(), temp);
-            Threats?.Clear();
-            Obstacles?.Clear();
-            Threats = new List<MyDetectedEntityInfo>();
-            Obstacles = new List<MyDetectedEntityInfo>();
-            foreach (var ent in temp)
+            _myWcApi.GetSortedThreats(_mainWeapons.First(), _temp);
+            _threats?.Clear();
+            _obstacles?.Clear();
+            _threats = new List<MyDetectedEntityInfo>();
+            _obstacles = new List<MyDetectedEntityInfo>();
+            foreach (var ent in _temp)
             {
                 if (ent.Key.Relationship == MyRelationsBetweenPlayerAndBlock.Enemies &&
                     ent.Key.Type == MyDetectedEntityType.LargeGrid)
-                    Threats.Add(ent.Key);
+                    _threats.Add(ent.Key);
                 else if (ent.Key.Relationship != MyRelationsBetweenPlayerAndBlock.Enemies &&
                          ent.Key.Type == MyDetectedEntityType.LargeGrid)
-                    Obstacles.Add(ent.Key);
-                if (ent.Key.EntityId == Target.EntityId)
-                    Target = ent.Key;
-                else if (ent.Key.EntityId == Obstacle.EntityId)
-                    Obstacle = ent.Key;
+                    _obstacles.Add(ent.Key);
+                if (ent.Key.EntityId == _target.EntityId)
+                    _target = ent.Key;
+                else if (ent.Key.EntityId == _obstacle.EntityId)
+                    _obstacle = ent.Key;
             }
 
             return found;
@@ -963,32 +842,32 @@ namespace IngameScript
 
         public void AssignTarget()
         {
-            if (Target.EntityId != 0)
+            if (_target.EntityId != 0)
             {
                 // Only set WC targets for weapons, don't override the AI focus
                 // The AI focus should already be set by the player/WC system
-                foreach (var weapon in MainWeapons)
-                    MyWcApi.SetWeaponTarget(weapon, Target.EntityId);
-                foreach (var weapon in MissWeapons)
-                    MyWcApi.SetWeaponTarget(weapon, Target.EntityId);
+                foreach (var weapon in _mainWeapons)
+                    _myWcApi.SetWeaponTarget(weapon, _target.EntityId);
+                foreach (var weapon in _missWeapons)
+                    _myWcApi.SetWeaponTarget(weapon, _target.EntityId);
             }
         }
 
         public void CheckMessages()
         {
             // Handle regular drone communications
-            Comms.RecieveMessages();
-            foreach (var message in Comms.Messages)
+            _comms.RecieveMessages();
+            foreach (var message in _comms.Messages)
             {
                 var messageType = message.Split(':')[0];
                 if (messageType.ToLower() == "Priority".ToLower())
                 {
                     var name = message.Split(':')[1];
                     if (name == "0")
-                        PriorityTarget = 0;
-                    foreach (var target in Threats)
+                        _priorityTarget = 0;
+                    foreach (var target in _threats)
                         if (target.Name.Contains(name))
-                            PriorityTarget = target.EntityId;
+                            _priorityTarget = target.EntityId;
                 }
                 else if (messageType.ToLower() == "Loiter".ToLower())
                 {
@@ -996,7 +875,8 @@ namespace IngameScript
                     double a = 0;
                     double.TryParse(name, out a);
                     if (a != 0)
-                        LoiterRange = a;
+                    {
+                    }
                 }
                 else if (messageType.ToLower() == "Range".ToLower())
                 {
@@ -1004,46 +884,46 @@ namespace IngameScript
                     double a = 0;
                     double.TryParse(name, out a);
                     if (a != 0)
-                        EngageRange = a;
+                        _engageRange = a;
                 }
                 else if (messageType.ToLower() == "AllowRedirect".ToLower())
                 {
-                    AllowRedirect = !AllowRedirect;
-                    display.AddDebugInfo($"Allow Target Redirects: {AllowRedirect}");
+                    _allowRedirect = !_allowRedirect;
+                    _display.AddDebugInfo($"Allow Target Redirects: {_allowRedirect}");
                 }
             }
 
-            Comms.ClearMessages();
+            _comms.ClearMessages();
 
             // Handle target redirect messages
-            while (RedirectListener.HasPendingMessage)
+            while (_redirectListener.HasPendingMessage)
             {
-                var redirectMsg = RedirectListener.AcceptMessage();
-                if (redirectMsg.Tag == RedirectTag && AllowRedirect)
+                var redirectMsg = _redirectListener.AcceptMessage();
+                if (redirectMsg.Tag == _redirectTag && _allowRedirect)
                 {
                     var targetId = (long)redirectMsg.Data;
-                    MyWcApi.SetAiFocus(Me, targetId);
-                    display.AddDebugInfo($"Target redirected to: {targetId}");
+                    _myWcApi.SetAiFocus(Me, targetId);
+                    _display.AddDebugInfo($"Target redirected to: {targetId}");
                 }
             }
         }
 
         public void ShootMissiles()
         {
-            if (!HasMissiles)
+            if (!_hasMissiles)
                 return;
-            var meVel = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
+            var meVel = _thrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
             var mePos = Me.WorldMatrix.Translation;
-            var closestApproach = ClosestApproach(mePos, meVel, Target.Position, Target.Velocity);
-            if (MissWeapons.Count == 0)
+            var closestApproach = ClosestApproach(mePos, meVel, _target.Position, _target.Velocity);
+            if (_missWeapons.Count == 0)
                 return;
-            if (Target.EntityId != 0)
-                if (closestApproach < MissileTolerance)
-                    if (MissWeapons.First().IsFunctional)
-                        if (MyWcApi.IsWeaponReadyToFire(MissWeapons.First()))
-                            foreach (var weapon in MissWeapons)
+            if (_target.EntityId != 0)
+                if (closestApproach < _missileTolerance)
+                    if (_missWeapons.First().IsFunctional)
+                        if (_myWcApi.IsWeaponReadyToFire(_missWeapons.First()))
+                            foreach (var weapon in _missWeapons)
                                 if (weapon.IsFunctional)
-                                    MyWcApi.FireWeaponOnce(weapon);
+                                    _myWcApi.FireWeaponOnce(weapon);
         }
 
         public static double ClosestApproach(Vector3 pos1, Vector3 vel1, Vector3 pos2, Vector3 vel2)
@@ -1067,35 +947,35 @@ namespace IngameScript
         {
             //Get a list of WC Weapons
             var tempWeapons = new List<MyDefinitionId>();
-            MainWepMap = new Dictionary<string, int>(); // Initialize here
-            MyWcApi.GetAllCoreTurrets(tempWeapons);
+            _mainWepMap = new Dictionary<string, int>(); // Initialize here
+            _myWcApi.GetAllCoreTurrets(tempWeapons);
             var definitionSubIds = new List<string>();
             tempWeapons.ForEach(d => definitionSubIds.Add(d.SubtypeName));
 
             //GetMain fixed launchers
-            MainWeapons.Clear(); // Clear before adding
+            _mainWeapons.Clear(); // Clear before adding
             var mainGroup = GridTerminalSystem.GetBlockGroupWithName("Main");
-            if (mainGroup != null) mainGroup.GetBlocks(MainWeapons);
+            if (mainGroup != null) mainGroup.GetBlocks(_mainWeapons);
 
             //GetMain Missile launchers
-            MissWeapons.Clear(); // Clear before adding
+            _missWeapons.Clear(); // Clear before adding
             var missGroup = GridTerminalSystem.GetBlockGroupWithName("Miss");
             if (missGroup != null)
             {
-                missGroup.GetBlocks(MissWeapons);
-                HasMissiles = true;
+                missGroup.GetBlocks(_missWeapons);
+                _hasMissiles = true;
             }
 
             // Only try to get weapon map if we have weapons
-            if (MainWeapons.Count > 0 && MainWeapons.First() != null)
+            if (_mainWeapons.Count > 0 && _mainWeapons.First() != null)
                 try
                 {
-                    MyWcApi.GetBlockWeaponMap(MainWeapons.First(), MainWepMap);
+                    _myWcApi.GetBlockWeaponMap(_mainWeapons.First(), _mainWepMap);
                 }
                 catch
                 {
-                    display.AddDebugInfo("Failed to get weapon map");
-                    MainWepMap = new Dictionary<string, int>(); // Ensure it's not null
+                    _display.AddDebugInfo("Failed to get weapon map");
+                    _mainWepMap = new Dictionary<string, int>(); // Ensure it's not null
                 }
         }
 
@@ -1177,136 +1057,136 @@ kThreat=1";
         // Display Manager Class
         public class DisplayManager
         {
-            private string currentMode;
-            private readonly List<string> debugInfo;
-            private readonly StringBuilder displayContent;
-            private bool hasWaypointDistance;
-            private string performanceData;
-            private string shieldInfo;
-            private double shootAngle;
-            private double shootDisplacement;
-            private readonly List<string> statusInfo;
-            private string targetInfo;
-            private double waypointDistance;
+            private string _currentMode;
+            private readonly List<string> _debugInfo;
+            private readonly StringBuilder _displayContent;
+            private bool _hasWaypointDistance;
+            private string _performanceData;
+            private string _shieldInfo;
+            private double _shootAngle;
+            private double _shootDisplacement;
+            private readonly List<string> _statusInfo;
+            private string _targetInfo;
+            private double _waypointDistance;
 
             public DisplayManager()
             {
-                displayContent = new StringBuilder();
-                statusInfo = new List<string>();
-                debugInfo = new List<string>();
-                targetInfo = "None";
-                currentMode = "Unknown";
-                shieldInfo = "Unknown";
-                hasWaypointDistance = false;
-                shootAngle = 0;
-                shootDisplacement = 0;
-                performanceData = "No performance Information available!";
+                _displayContent = new StringBuilder();
+                _statusInfo = new List<string>();
+                _debugInfo = new List<string>();
+                _targetInfo = "None";
+                _currentMode = "Unknown";
+                _shieldInfo = "Unknown";
+                _hasWaypointDistance = false;
+                _shootAngle = 0;
+                _shootDisplacement = 0;
+                _performanceData = "No performance Information available!";
             }
 
             public void Clear()
             {
-                statusInfo.Clear();
-                debugInfo.Clear();
-                hasWaypointDistance = false;
+                _statusInfo.Clear();
+                _debugInfo.Clear();
+                _hasWaypointDistance = false;
             }
 
             public void SetTargetInfo(string target)
             {
-                targetInfo = target;
+                _targetInfo = target;
             }
 
             public void SetCurrentMode(string mode)
             {
-                currentMode = mode;
+                _currentMode = mode;
             }
 
             public void SetShieldInfo(string shield)
             {
-                shieldInfo = shield;
+                _shieldInfo = shield;
             }
 
             public void SetWaypointDistance(double distance)
             {
-                waypointDistance = distance;
-                hasWaypointDistance = true;
+                _waypointDistance = distance;
+                _hasWaypointDistance = true;
             }
 
             public void SetShootingData(double angle, double displacement)
             {
-                shootAngle = angle;
-                shootDisplacement = displacement;
+                _shootAngle = angle;
+                _shootDisplacement = displacement;
             }
 
             public void SetPerformanceData(string perfData)
             {
-                performanceData = perfData;
+                _performanceData = perfData;
             }
 
             public void AddStatusInfo(string info)
             {
-                statusInfo.Add(info);
+                _statusInfo.Add(info);
             }
 
             public void AddDebugInfo(string info)
             {
                 // Limit debug info to prevent spam and only add unique recent messages
-                if (debugInfo.Count > 0 && debugInfo.Last() == info)
+                if (_debugInfo.Count > 0 && _debugInfo.Last() == info)
                     return; // Don't add duplicate consecutive messages
 
-                debugInfo.Add(info);
+                _debugInfo.Add(info);
 
                 // Keep only the last 5 debug messages
-                if (debugInfo.Count > 5)
-                    debugInfo.RemoveAt(0);
+                if (_debugInfo.Count > 5)
+                    _debugInfo.RemoveAt(0);
             }
 
             public void UpdateDisplay()
             {
-                displayContent.Clear();
+                _displayContent.Clear();
 
                 // Primary status information
-                displayContent.AppendLine($"Target: {targetInfo}");
-                displayContent.AppendLine($"Current Mode: {currentMode}");
-                displayContent.AppendLine($"Shield: {shieldInfo}");
+                _displayContent.AppendLine($"Target: {_targetInfo}");
+                _displayContent.AppendLine($"Current Mode: {_currentMode}");
+                _displayContent.AppendLine($"Shield: {_shieldInfo}");
 
                 // Waypoint information if available
-                if (hasWaypointDistance) displayContent.AppendLine($"Waypoint Distance: {waypointDistance:N0}m");
+                if (_hasWaypointDistance) _displayContent.AppendLine($"Waypoint Distance: {_waypointDistance:N0}m");
 
                 // Shooting data
-                displayContent.AppendLine($"Angle: {shootAngle:N3}");
-                displayContent.AppendLine($"Displacement: {shootDisplacement:N3}");
+                _displayContent.AppendLine($"Angle: {_shootAngle:N3}");
+                _displayContent.AppendLine($"Displacement: {_shootDisplacement:N3}");
 
                 // Additional status information
-                foreach (var info in statusInfo) displayContent.AppendLine(info);
+                foreach (var info in _statusInfo) _displayContent.AppendLine(info);
 
                 // Debug information (only show a few recent ones to avoid spam)
-                if (debugInfo.Count > 0)
+                if (_debugInfo.Count > 0)
                 {
-                    displayContent.AppendLine("\n=== DEBUG ===");
-                    var debugCount = Math.Min(3, debugInfo.Count);
-                    for (var i = debugInfo.Count - debugCount; i < debugInfo.Count; i++)
-                        displayContent.AppendLine(debugInfo[i]);
+                    _displayContent.AppendLine("\n=== DEBUG ===");
+                    var debugCount = Math.Min(3, _debugInfo.Count);
+                    for (var i = _debugInfo.Count - debugCount; i < _debugInfo.Count; i++)
+                        _displayContent.AppendLine(_debugInfo[i]);
                 }
 
                 // Performance data
-                displayContent.AppendLine("\n=== PERFORMANCE ===");
-                displayContent.Append(performanceData);
+                _displayContent.AppendLine("\n=== PERFORMANCE ===");
+                _displayContent.Append(_performanceData);
             }
 
             public string GetDisplayContent()
             {
-                return displayContent.ToString();
+                return _displayContent.ToString();
             }
         }
 
         public class MySelector
         {
-            private Vector3D CoT = Vector3D.Zero;
+            private Vector3D _coT = Vector3D.Zero;
 
-            private MyGridProgram Program;
-            private readonly Vector3D ReferencePoint = Vector3D.Zero; // Changed from Center to ReferencePoint
+            private MyGridProgram _program;
+            private readonly Vector3D _referencePoint = Vector3D.Zero; // Changed from Center to ReferencePoint
 
-            private List<MyTuple<double, double, double, double, MyDetectedEntityInfo>> vals =
+            private List<MyTuple<double, double, double, double, MyDetectedEntityInfo>> _vals =
                 new List<MyTuple<double, double, double, double, MyDetectedEntityInfo>>();
 
             public MySelector(double kExposure, double kSize, double kThreat, Vector3D referencePoint,
@@ -1315,8 +1195,8 @@ kThreat=1";
                 KExposure = kExposure;
                 KSize = kSize;
                 KThreat = kThreat;
-                ReferencePoint = referencePoint;
-                Program = program;
+                _referencePoint = referencePoint;
+                _program = program;
             }
 
             public double KExposure { get; }
@@ -1325,10 +1205,10 @@ kThreat=1";
 
             public void GetCoT(Dictionary<MyDetectedEntityInfo, float> targetList)
             {
-                CoT = Vector3D.Zero;
+                _coT = Vector3D.Zero;
                 foreach (var target in targetList)
-                    CoT += target.Key.Position;
-                CoT = CoT / targetList.Count;
+                    _coT += target.Key.Position;
+                _coT = _coT / targetList.Count;
             }
 
             public double Scale(double inputMin, double inputMax, double input)
@@ -1344,16 +1224,16 @@ kThreat=1";
             public void GetValues(Dictionary<MyDetectedEntityInfo, float> targetList)
             {
                 double exposure, size, threat, cd;
-                vals?.Clear();
-                vals = new List<MyTuple<double, double, double, double, MyDetectedEntityInfo>>();
+                _vals?.Clear();
+                _vals = new List<MyTuple<double, double, double, double, MyDetectedEntityInfo>>();
                 foreach (var target in targetList)
                     if (target.Key.Relationship == MyRelationsBetweenPlayerAndBlock.Enemies)
                     {
-                        exposure = (target.Key.Position - CoT).Length();
+                        exposure = (target.Key.Position - _coT).Length();
                         size = target.Key.BoundingBox.Volume;
                         threat = target.Value;
-                        cd = (target.Key.Position - ReferencePoint).Length();
-                        vals.Add(new MyTuple<double, double, double, double, MyDetectedEntityInfo>(exposure, size,
+                        cd = (target.Key.Position - _referencePoint).Length();
+                        _vals.Add(new MyTuple<double, double, double, double, MyDetectedEntityInfo>(exposure, size,
                             threat,
                             cd, target.Key));
                     }
@@ -1364,7 +1244,7 @@ kThreat=1";
                 double maxexposure = 0, maxsize = 0, maxthreat = 0, maxcd = 0;
                 double minexposure = 0, minsize = 0, minthreat = 0, mincd = 0;
                 var first = true;
-                foreach (var target in vals)
+                foreach (var target in _vals)
                     if (first)
                     {
                         maxexposure = target.Item1;
@@ -1400,7 +1280,7 @@ kThreat=1";
 
                 double bestValue = -1;
                 var bestTarget = new MyDetectedEntityInfo();
-                foreach (var target in vals)
+                foreach (var target in _vals)
                 {
                     var value =
                         Scale(minexposure, maxexposure, target.Item1) * KExposure +
@@ -1429,31 +1309,24 @@ kThreat=1";
 
             public int Acc { get; private set; }
             public int Pre { get; }
-            public bool TT { get; private set; }
             public bool Dn { get; private set; }
-            public bool En { get; private set; }
 
             public bool Tick(bool enabled)
             {
                 if (enabled)
                 {
                     Acc++;
-                    TT = true;
                     Dn = false;
-                    En = true;
                 }
                 else
                 {
                     Acc = 0;
-                    TT = false;
                     Dn = false;
-                    En = false;
                 }
 
                 if (Acc >= Pre)
                 {
                     Dn = true;
-                    TT = false;
                 }
 
                 return Dn;
@@ -1468,13 +1341,13 @@ kThreat=1";
 
         public class StateRing
         {
-            private readonly Dictionary<int, MyTuple<Action, Action, Action>> Actions;
-            private int total;
+            private readonly Dictionary<int, MyTuple<Action, Action, Action>> _actions;
+            private int _total;
 
             public StateRing()
             {
                 ActionNames = new Dictionary<int, string>();
-                Actions = new Dictionary<int, MyTuple<Action, Action, Action>>();
+                _actions = new Dictionary<int, MyTuple<Action, Action, Action>>();
                 State = 0;
             }
 
@@ -1483,34 +1356,34 @@ kThreat=1";
 
             public void Add(string name, Action setup, Action action, Action breakDown)
             {
-                Actions.Add(total, new MyTuple<Action, Action, Action>(setup, action, breakDown));
-                ActionNames.Add(total, name);
-                total++;
+                _actions.Add(_total, new MyTuple<Action, Action, Action>(setup, action, breakDown));
+                ActionNames.Add(_total, name);
+                _total++;
             }
 
             public void Inc()
             {
-                Actions[State].Item3?.Invoke();
+                _actions[State].Item3?.Invoke();
                 State++;
-                if (State == Actions.Count)
+                if (State == _actions.Count)
                     State = 0;
-                Actions[State].Item1?.Invoke();
+                _actions[State].Item1?.Invoke();
             }
 
             public void Run()
             {
-                Actions[State].Item2?.Invoke();
+                _actions[State].Item2?.Invoke();
             }
 
             public void Run(string name)
             {
                 var nameCode = ActionNames.Where(x => x.Value == name).First().Key;
-                Actions[nameCode].Item2?.Invoke();
+                _actions[nameCode].Item2?.Invoke();
             }
 
             public void Start()
             {
-                Actions[State].Item1?.Invoke();
+                _actions[State].Item1?.Invoke();
             }
 
             public string Name()
@@ -1522,30 +1395,30 @@ kThreat=1";
         public class DroneCommsObject
         {
             private readonly string _broadcastTag = "";
-            private readonly IMyIntergridCommunicationSystem _IGC;
+            private readonly IMyIntergridCommunicationSystem _igc;
             public List<string> Messages = new List<string>();
 
-            public DroneCommsObject(string broadcastTag, IMyIntergridCommunicationSystem IGC)
+            public DroneCommsObject(string broadcastTag, IMyIntergridCommunicationSystem igc)
             {
                 _broadcastTag = broadcastTag;
-                _IGC = IGC;
+                _igc = igc;
             }
 
             public string RecieveMessages()
             {
                 //from Malware / Wicorel: IGC-Example-1-Simple-Echo-Example
                 //update the list of messages, if the user only wants message 1 return that
-                IMyBroadcastListener _myBroadcastListener;
-                _myBroadcastListener = _IGC.RegisterBroadcastListener(_broadcastTag);
-                _myBroadcastListener.SetMessageCallback(_broadcastTag);
-                while (_myBroadcastListener.HasPendingMessage)
+                IMyBroadcastListener myBroadcastListener;
+                myBroadcastListener = _igc.RegisterBroadcastListener(_broadcastTag);
+                myBroadcastListener.SetMessageCallback(_broadcastTag);
+                while (myBroadcastListener.HasPendingMessage)
                 {
-                    var myIGCMessage = _myBroadcastListener.AcceptMessage();
-                    if (myIGCMessage.Tag == _broadcastTag)
+                    var myIgcMessage = myBroadcastListener.AcceptMessage();
+                    if (myIgcMessage.Tag == _broadcastTag)
                         // This is our tag
-                        if (myIGCMessage.Data is string)
-                            if (myIGCMessage.Data.ToString() != "")
-                                Messages.Add(myIGCMessage.Data.ToString());
+                        if (myIgcMessage.Data is string)
+                            if (myIgcMessage.Data.ToString() != "")
+                                Messages.Add(myIgcMessage.Data.ToString());
                 }
 
                 if (Messages.Count > 0) return Messages.First();
@@ -1553,10 +1426,10 @@ kThreat=1";
                 return "";
             }
 
-            public void SendMessage(string _message)
+            public void SendMessage(string message)
             {
                 //from Malware / Wicorel: IGC-Example-1-Simple-Echo-Example
-                if (_message != "") _IGC.SendBroadcastMessage(_broadcastTag, _message);
+                if (message != "") _igc.SendBroadcastMessage(_broadcastTag, message);
             }
 
             public void ClearMessages()
@@ -1567,81 +1440,64 @@ kThreat=1";
 
         public class MyThrustDriver
         {
-            PI3D Thrust;
-            List<IMyThrust> Thrusters = new List<IMyThrust>();
+            private readonly Pi3D _thrust;
+            private readonly List<IMyThrust> _thrusters = new List<IMyThrust>();
             public IMyRemoteControl ForwardBlock { get; private set; }
             public Vector3D Error { get; private set; }
-            public Vector3D CurrentTarget { get; private set; }
-            public Vector3D LastTarget { get; private set; }
-            MyGridProgram Program;
 
-            internal MyThrustDriver(PI3D thrust, IMyGridTerminalSystem gts, IMyRemoteControl forwardBlock,
-                MyGridProgram program)
+            internal MyThrustDriver(Pi3D thrust, IMyGridTerminalSystem gts, IMyRemoteControl forwardBlock)
             {
-                Thrust = thrust;
-                gts.GetBlocksOfType(Thrusters);
+                _thrust = thrust;
+                gts.GetBlocksOfType(_thrusters);
                 ForwardBlock = forwardBlock;
-                Program = program;
             }
 
             internal void Load(Vector3D sp)
             {
-                LastTarget = CurrentTarget;
-                CurrentTarget = sp;
-                var VelocityPv = ForwardBlock.GetShipVelocities().LinearVelocity;
-                Error = VelocityPv - sp;
-                Thrust.Load(Vector3D.Zero, Error);
+                var velocityPv = ForwardBlock.GetShipVelocities().LinearVelocity;
+                Error = velocityPv - sp;
+                _thrust.Load(Vector3D.Zero, Error);
             }
 
             internal void Run()
             {
                 // Use the current target (updated every tick by movement control)
-                Vector3D thrustVector = Thrust.Run();
+                var thrustVector = _thrust.Run();
 
-                foreach (var thruster in Thrusters)
+                foreach (var thruster in _thrusters)
                 {
-                    double thrusterDot = Vector3D.Dot(thruster.WorldMatrix.Backward, thrustVector);
+                    var thrusterDot = Vector3D.Dot(thruster.WorldMatrix.Backward, thrustVector);
                     if (thrusterDot > 0)
-                    {
                         thruster.ThrustOverridePercentage = (float)Math.Min(thrusterDot, 1.0);
-                    }
                     else
-                    {
                         thruster.ThrustOverridePercentage = 0f;
-                    }
                 }
             }
         }
 
         public class MyGyroDriver
         {
-            PID Yaw, Pitch, Roll;
-            List<IMyGyro> Gyros = new List<IMyGyro>();
+            private readonly Pid _yaw;
+            private readonly Pid _pitch;
+            private readonly Pid _roll;
+            private readonly List<IMyGyro> _gyros = new List<IMyGyro>();
             public IMyTerminalBlock ForwardBlock;
-            public Vector3D CurrentTangent { get; private set; }
-            public Vector3D CurrentNormal { get; private set; }
-            public Vector3D LastTangent { get; private set; }
-            public Vector3D LastNormal { get; private set; }
-            MyGridProgram Program;
 
-            public MyGyroDriver(PID yaw, PID pitch, PID roll, IMyGridTerminalSystem gts, IMyRemoteControl forwardBlock,
-                MyGridProgram program)
+            public MyGyroDriver(Pid yaw, Pid pitch, Pid roll, IMyGridTerminalSystem gts, IMyRemoteControl forwardBlock)
             {
-                Pitch = pitch;
-                Yaw = yaw;
-                Roll = roll;
-                gts.GetBlocksOfType<IMyGyro>(Gyros);
+                _pitch = pitch;
+                _yaw = yaw;
+                _roll = roll;
+                gts.GetBlocksOfType(_gyros);
                 ForwardBlock = forwardBlock;
-                Program = program;
             }
 
             public void ApplyGyroOverride(Vector3D rotationVec)
             {
-                rotationVec.X = -rotationVec.X;
-                var _rotationVec = rotationVec;
-                var relativeRotationVec = Vector3D.TransformNormal(_rotationVec, ForwardBlock.WorldMatrix);
+                rotationVec = new Vector3D(-rotationVec.X, rotationVec.Y, rotationVec.Z);
+                var relativeRotationVec = Vector3D.TransformNormal(rotationVec, ForwardBlock.WorldMatrix);
 
-                foreach (var thisGyro in Gyros)
+                foreach (var thisGyro in _gyros)
                 {
                     var transformedRotationVec =
                         Vector3D.TransformNormal(relativeRotationVec, Matrix.Transpose(thisGyro.WorldMatrix));
@@ -1654,45 +1510,39 @@ kThreat=1";
 
             internal void Load(Vector3D tangentVector, Vector3D nearNormalVector)
             {
-                LastTangent = CurrentTangent;
-                LastNormal = CurrentNormal;
-                CurrentTangent = tangentVector;
-                CurrentNormal = nearNormalVector;
-
-                Vector3D biTangentVector = Vector3D.Cross(tangentVector, nearNormalVector);
-                var _normalVector = Vector3D.Cross(tangentVector, biTangentVector);
-                Vector3D transformedTangent =
+                var biTangentVector = Vector3D.Cross(tangentVector, nearNormalVector);
+                var normalVector = Vector3D.Cross(tangentVector, biTangentVector);
+                var transformedTangent =
                     Vector3D.TransformNormal(tangentVector, MatrixD.Transpose(ForwardBlock.WorldMatrix));
-                Vector3D transformedNormal =
-                    Vector3D.TransformNormal(_normalVector, MatrixD.Transpose(ForwardBlock.WorldMatrix));
+                var transformedNormal =
+                    Vector3D.TransformNormal(normalVector, MatrixD.Transpose(ForwardBlock.WorldMatrix));
 
-                double pitchError = Math.Atan(transformedTangent.Y);
-                double yawError = Math.Atan(transformedTangent.X);
-                double rollError = Math.Atan(transformedNormal.X);
+                var pitchError = Math.Atan(transformedTangent.Y);
+                var yawError = Math.Atan(transformedTangent.X);
+                var rollError = Math.Atan(transformedNormal.X);
 
-                Yaw.Load(0, yawError);
-                Pitch.Load(0, pitchError);
-                Roll.Load(0, rollError);
+                _yaw.Load(0, yawError);
+                _pitch.Load(0, pitchError);
+                _roll.Load(0, rollError);
             }
 
             internal void Run()
             {
-                Vector3D gyroRpms = Vector3D.Zero;
-                gyroRpms.X = Pitch.Run();
-                gyroRpms.Y = Yaw.Run();
-                gyroRpms.Z = Roll.Run();
+                var gyroRpms = Vector3D.Zero;
+                gyroRpms.X = _pitch.Run();
+                gyroRpms.Y = _yaw.Run();
+                gyroRpms.Z = _roll.Run();
 
                 // Apply some smoothing to reduce jitter
                 ApplyGyroOverride(gyroRpms);
             }
         }
 
-        public class PID
+        public class Pid
         {
-            private double error, last, acc, ac2;
-            private MyGridProgram Program;
+            private double _error, _last, _acc, _ac2;
 
-            public PID(MyIni ini, string name, MyGridProgram program)
+            public Pid(MyIni ini, string name)
             {
                 Kp = ini.Get(name, "Kp").ToDouble();
                 Ki = ini.Get(name, "Ki").ToDouble();
@@ -1700,7 +1550,6 @@ kThreat=1";
                 Kd = ini.Get(name, "Kd").ToDouble();
                 PosClamp = ini.Get(name, "Clamp").ToDouble();
                 NegClamp = -ini.Get(name, "Clamp").ToDouble();
-                Program = program;
             }
 
             public double Kp { get; }
@@ -1715,60 +1564,58 @@ kThreat=1";
             {
                 if (double.IsInfinity(pv))
                     pv = 1000000;
-                error = sp - pv;
-                if (error > 1000000)
-                    error = 1000000;
-                else if (error < -1000000)
-                    error = -1000000;
+                _error = sp - pv;
+                if (_error > 1000000)
+                    _error = 1000000;
+                else if (_error < -1000000)
+                    _error = -1000000;
             }
 
             public double Run()
             {
                 Cv = 0;
-                Cv += error * Kp;
-                Cv += acc * Ki;
-                var dir = error * Kp - last;
-                last = error * Kp;
+                Cv += _error * Kp;
+                Cv += _acc * Ki;
+                var dir = _error * Kp - _last;
+                _last = _error * Kp;
                 Cv += dir * Kd;
-                if (Cv + (acc + error) * Ki > PosClamp && Ki != 0)
+                if (Cv + (_acc + _error) * Ki > PosClamp && Ki != 0)
                 {
-                    acc = (PosClamp - Cv) / Ki;
-                    return Cv + acc * Ki;
+                    _acc = (PosClamp - Cv) / Ki;
+                    return Cv + _acc * Ki;
                 }
 
-                if (Cv + (acc + error) * Ki < NegClamp && Ki != 0)
+                if (Cv + (_acc + _error) * Ki < NegClamp && Ki != 0)
                 {
-                    acc = (NegClamp - Cv) / Ki;
-                    return Cv + acc * Ki;
+                    _acc = (NegClamp - Cv) / Ki;
+                    return Cv + _acc * Ki;
                 }
 
-                acc += error;
-                ac2 += acc;
-                if (double.IsInfinity(acc) || double.IsNaN(acc))
-                    acc = 0;
-                return Cv + ac2 * Ki2;
+                _acc += _error;
+                _ac2 += _acc;
+                if (double.IsInfinity(_acc) || double.IsNaN(_acc))
+                    _acc = 0;
+                return Cv + _ac2 * Ki2;
             }
 
             public void Reset()
             {
-                acc = 0;
-                ac2 = 0;
-                last = 0;
+                _acc = 0;
+                _ac2 = 0;
+                _last = 0;
             }
         }
 
-        public class PI3D
+        public class Pi3D
         {
-            private Vector3D error, last, acc;
-            private MyGridProgram Program;
+            private Vector3D _error, _last, _acc;
 
-            public PI3D(MyIni ini, string name, MyGridProgram program)
+            public Pi3D(MyIni ini, string name)
             {
                 Kp = ini.Get(name, "Kp").ToDouble();
                 Ki = ini.Get(name, "Ki").ToDouble();
                 Kd = ini.Get(name, "Kd").ToDouble();
                 Clamp = ini.Get(name, "Clamp").ToDouble();
-                Program = program;
             }
 
             public double Kp { get; }
@@ -1779,26 +1626,26 @@ kThreat=1";
 
             public void Load(Vector3D sp, Vector3D pv)
             {
-                error = sp - pv;
+                _error = sp - pv;
             }
 
             public Vector3D Run()
             {
                 Cv = Vector3D.Zero;
-                Cv += error * Kp;
-                Cv += acc * Ki;
-                var dir = error * Kp - last;
-                last = error * Kp;
+                Cv += _error * Kp;
+                Cv += _acc * Ki;
+                var dir = _error * Kp - _last;
+                _last = _error * Kp;
                 Cv += dir * Kd;
                 if (Cv.Length() > Clamp)
                     return Cv;
-                acc += error;
+                _acc += _error;
                 return Cv;
             }
 
             public void Reset()
             {
-                acc = Vector3D.Zero;
+                _acc = Vector3D.Zero;
             }
         }
 
@@ -1809,7 +1656,7 @@ kThreat=1";
             private Action<IMyTerminalBlock, bool, int> _fireWeaponOnce;
             private Func<IMyTerminalBlock, int, string> _getActiveAmmo;
 
-            public Func<long, int, MyDetectedEntityInfo> _getAiFocus;
+            public Func<long, int, MyDetectedEntityInfo> GetAiFocus;
             private Func<IMyTerminalBlock, int, int> _getAmmoCount;
             private Func<IMyTerminalBlock, IDictionary<string, int>, bool> _getBlockWeaponMap;
             private Func<long, float> _getConstructEffectiveDps;
@@ -1834,7 +1681,7 @@ kThreat=1";
                 _getSortedThreats;
 
             private Action<IMyTerminalBlock, IDictionary<long, MyDetectedEntityInfo>>
-                _getSortedThreatsByID;
+                _getSortedThreatsById;
 
             private Func<IMyTerminalBlock, ICollection<string>, int, bool> _getTurretTargetTypes;
             private Func<IMyTerminalBlock, int, Matrix> _getWeaponAzimuthMatrix;
@@ -1907,9 +1754,9 @@ kThreat=1";
                 AssignMethod(delegates, "GetBlockWeaponMap", ref _getBlockWeaponMap);
                 AssignMethod(delegates, "GetProjectilesLockedOn", ref _getProjectilesLockedOn);
                 AssignMethod(delegates, "GetSortedThreats", ref _getSortedThreats);
-                AssignMethod(delegates, "GetSortedThreatsByID", ref _getSortedThreatsByID);
+                AssignMethod(delegates, "GetSortedThreatsByID", ref _getSortedThreatsById);
                 AssignMethod(delegates, "GetObstructions", ref _getObstructions);
-                AssignMethod(delegates, "GetAiFocus", ref _getAiFocus);
+                AssignMethod(delegates, "GetAiFocus", ref GetAiFocus);
                 AssignMethod(delegates, "SetAiFocus", ref _setAiFocus);
                 AssignMethod(delegates, "ReleaseAiFocus", ref _releaseAiFocus);
                 AssignMethod(delegates, "GetWeaponTarget", ref _getWeaponTarget);
@@ -2077,10 +1924,10 @@ kThreat=1";
             /// </summary>
             /// <param name="pBlock"></param>
             /// <param name="collection"></param>
-            public void GetSortedThreatsByID(IMyTerminalBlock pBlock,
+            public void GetSortedThreatsById(IMyTerminalBlock pBlock,
                 IDictionary<long, MyDetectedEntityInfo> collection)
             {
-                _getSortedThreatsByID?.Invoke(pBlock, collection);
+                _getSortedThreatsById?.Invoke(pBlock, collection);
             }
 
             /// <summary>
@@ -2116,9 +1963,9 @@ kThreat=1";
             ///     Nullable <see cref="MyDetectedEntityInfo" />. Null if <paramref name="shooter" /> does not exist or lacks
             ///     GridAi.
             /// </returns>
-            public MyDetectedEntityInfo? GetAiFocus(long shooter, int priority = 0)
+            public MyDetectedEntityInfo? _GetAiFocus(long shooter, int priority = 0)
             {
-                return _getAiFocus?.Invoke(shooter, priority);
+                return GetAiFocus?.Invoke(shooter, priority);
             }
 
             /// <summary>
@@ -2347,7 +2194,7 @@ kThreat=1";
             public Vector3D? GetPredictedTargetPosition(IMyTerminalBlock weapon, long targetEnt,
                 int weaponId)
             {
-                return _getPredictedTargetPos?.Invoke(weapon, targetEnt, weaponId) ?? null;
+                return _getPredictedTargetPos?.Invoke(weapon, targetEnt, weaponId);
             }
 
             /// <summary>
@@ -2422,7 +2269,7 @@ kThreat=1";
             /// <returns><see cref="string" /> AmmoName</returns>
             public string GetActiveAmmo(IMyTerminalBlock weapon, int weaponId)
             {
-                return _getActiveAmmo?.Invoke(weapon, weaponId) ?? null;
+                return _getActiveAmmo?.Invoke(weapon, weaponId);
             }
 
             /// <summary>
@@ -2775,12 +2622,12 @@ kThreat=1";
 
             public Vector3D? RayIntersectShield(RayD ray)
             {
-                return _rayIntersectShield?.Invoke(_block, ray) ?? null;
+                return _rayIntersectShield?.Invoke(_block, ray);
             }
 
             public Vector3D? LineIntersectShield(LineD line)
             {
-                return _lineIntersectShield?.Invoke(_block, line) ?? null;
+                return _lineIntersectShield?.Invoke(_block, line);
             }
 
             public bool PointInShield(Vector3D pos)
@@ -2870,7 +2717,7 @@ kThreat=1";
 
             public IMyTerminalBlock GetShieldBlock(IMyEntity entity)
             {
-                return _getShieldBlock?.Invoke(entity) ?? null;
+                return _getShieldBlock?.Invoke(entity);
             }
 
             public bool IsShieldBlock()
@@ -2880,7 +2727,7 @@ kThreat=1";
 
             public IMyTerminalBlock GetClosestShield(Vector3D pos)
             {
-                return _getClosestShield?.Invoke(pos) ?? null;
+                return _getClosestShield?.Invoke(pos);
             }
 
             public double GetDistanceToShield(Vector3D pos)
@@ -2890,7 +2737,7 @@ kThreat=1";
 
             public Vector3D? GetClosestShieldPoint(Vector3D pos)
             {
-                return _getClosestShieldPoint?.Invoke(_block, pos) ?? null;
+                return _getClosestShieldPoint?.Invoke(_block, pos);
             }
         }
     }
