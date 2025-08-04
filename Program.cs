@@ -423,6 +423,8 @@ namespace IngameScript
                 _comms.ClearMessages();
                 _display.AddStatusInfo("Message: " + message);
 
+                CheckMessages(); // This should run even in standby to catch "Begin" commands
+
                 _display.UpdateDisplay();
                 Echo(_display.GetDisplayContent());
 
@@ -1033,29 +1035,51 @@ namespace IngameScript
 
             _display.AddDebugInfo($"Redirect settings: tag='{_redirectTag}', allow={_allowRedirect}");
             // Handle target redirect messages
+// Handle target redirect messages
             while (_redirectListener.HasPendingMessage)
             {
                 var redirectMsg = _redirectListener.AcceptMessage();
                 _display.AddDebugInfo($"IGC: Tag='{redirectMsg.Tag}', Data={redirectMsg.Data}");
 
-                // Debug the condition check
-                var tagMatch = (redirectMsg.Tag == _redirectTag);
-                _display.AddDebugInfo($"Tag match: '{redirectMsg.Tag}' == '{_redirectTag}' = {tagMatch}");
-                _display.AddDebugInfo($"Allow redirect: {_allowRedirect}");
-
                 if (redirectMsg.Tag == _redirectTag && _allowRedirect)
                 {
-                    var targetId = (long)redirectMsg.Data;
-                    _display.AddDebugInfo($"PROCESSING REDIRECT to {targetId}");
+                    // Check what type of data we received
+                    if (redirectMsg.Data is string)
+                    {
+                        // Handle string commands
+                        string command = (string)redirectMsg.Data;
+                        _display.AddDebugInfo($"Received command: {command}");
 
-                    var success = _myWcApi.SetAiFocus(Me, targetId);
-                    _display.AddDebugInfo($"SetAiFocus result: {success}");
+                        if (command == "Begin" && !_run && !_runPerm)
+                        {
+                            Config();
+                            _countdown = new Random((int)Me.EntityId).Next(1, 20);
+                            _runPerm = true;
+                            _display.AddDebugInfo("Begin command processed");
+                        }
+                        else if (command == "Stop")
+                        {
+                            _run = false;
+                            _runPerm = false;
+                            _display.AddDebugInfo("Stop command processed");
+                        }
+                        // Add other string commands as needed
+                    }
+                    else if (redirectMsg.Data is long)
+                    {
+                        // Handle target redirects (EntityID)
+                        var targetId = (long)redirectMsg.Data;
+                        _display.AddDebugInfo($"PROCESSING REDIRECT to {targetId}");
 
-                    _priorityTarget = targetId;
+                        var success = _myWcApi.SetAiFocus(Me, targetId);
+                        _display.AddDebugInfo($"SetAiFocus result: {success}");
+
+                        _priorityTarget = targetId;
+                    }
                 }
                 else
                 {
-                    _display.AddDebugInfo($"REDIRECT IGNORED - tag match: {tagMatch}, allow: {_allowRedirect}");
+                    _display.AddDebugInfo($"REDIRECT IGNORED - allow: {_allowRedirect}");
                 }
             }
         }
