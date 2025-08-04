@@ -42,7 +42,8 @@ namespace IngameScript
 
         // Performance monitoring variables
         StringBuilder perfData = new StringBuilder("No performance Information available!");
-        Dictionary<string, int> perfMethods = new Dictionary<string, int>();
+        List<string> perfKnownKeys = new List<string>(); // All known method names
+        Dictionary<string, int> perfMethods = new Dictionary<string, int>(); // Updated every frame
         List<int> perfInstructions = new List<int>(new int[100]);
         List<double> perfRuntimes = new List<double>(new double[100]);
         double maxInstructions, maxRuntime;
@@ -54,6 +55,9 @@ namespace IngameScript
             "Travel", "Lead", "Shoot", "FollowThrough", "TargetSelection", "WeaponManagement",
             "Communications", "Navigation", "ThrustControl", "GyroControl"
         };
+
+        // Display Manager
+        DisplayManager display;
 
         List<PID> Controllers1D;
         List<PI3D> Controllers3D;
@@ -100,6 +104,8 @@ namespace IngameScript
         string RedirectTag = "TargetRedirect";
         bool AllowRedirect = true;
         IMyBroadcastListener RedirectListener;
+        double shootAngle = -1;
+        double shootDisplacement = -1;
 
         public Program()
         {
@@ -107,6 +113,7 @@ namespace IngameScript
             MyWcApi = new WcPbApi();
             MyWcApi.Activate(Me);
             MyShApi = new ShPbApi(Me);
+            display = new DisplayManager();
             if (Me.CustomData == "")
                 BasicConfig();
             Config();
@@ -195,18 +202,18 @@ namespace IngameScript
                     double z = double.Parse(parts[4]);
                     Waypoint = new Vector3D(x, y, z);
                     HasWaypoint = true;
-                    Echo($"Waypoint set to: {Waypoint}");
+                    display.AddDebugInfo($"Waypoint set to: {Waypoint}");
                 }
                 else
                 {
                     HasWaypoint = false;
-                    Echo("Invalid GPS format");
+                    display.AddDebugInfo("Invalid GPS format");
                 }
             }
             catch
             {
                 HasWaypoint = false;
-                Echo("Failed to parse GPS coordinates");
+                display.AddDebugInfo("Failed to parse GPS coordinates");
             }
         }
 
@@ -249,47 +256,70 @@ namespace IngameScript
 
         void UpdatePerformanceData(string methodName)
         {
-            perfIndex = perfIndex >= 99 ? 0 : perfIndex + 1;
             int instructions = Runtime.CurrentInstructionCount;
-            if (instructions > maxInstructions)
-                maxInstructions = instructions;
-            perfInstructions[perfIndex] = instructions;
-            double avgInstructions = perfInstructions.Sum() / perfInstructions.Count;
-
-            perfData.Clear();
-            perfData.Append("Instructions: " + instructions + " / " + Runtime.MaxInstructionCount + "\n");
-            perfData.Append("Max. Instructions: " + maxInstructions + " / " + Runtime.MaxInstructionCount + "\n");
-            perfData.Append("Avg. Instructions: " + Math.Floor(avgInstructions) + " / " + Runtime.MaxInstructionCount +
-                            "\n\n");
-
             double runtime = (DateTime.Now - perfStartTime).TotalMilliseconds;
-            if (runtime > maxRuntime && perfMethods.ContainsKey(methodName))
-                maxRuntime = runtime;
-            perfRuntimes[perfIndex] = runtime;
-            double avgRuntime = perfRuntimes.Sum() / perfRuntimes.Count;
 
-            perfData.Append("Last runtime: " + Math.Round(runtime, 4) + " ms\n");
-            perfData.Append("Max. runtime: " + Math.Round(maxRuntime, 4) + " ms\n");
-            perfData.Append("Avg. runtime: " + Math.Round(avgRuntime, 4) + " ms\n\n");
-
-            perfData.Append("Instructions per Method:\n");
-            perfMethods[methodName] = instructions;
-            foreach (var item in perfMethods.OrderByDescending(x => x.Value))
+            if (!perfMethods.ContainsKey(methodName))
             {
-                perfData.Append("- " + item.Key + ": " + item.Value + "\n");
+                perfMethods[methodName] = 0;
+                perfKnownKeys.Add(methodName);
             }
 
-            perfData.Append("\n");
+            perfMethods[methodName] = instructions;
+
+            // Only update frame-level stats when completing a full cycle (Count == 7)
+            if (Count == 7)
+            {
+                perfIndex = perfIndex >= 99 ? 0 : perfIndex + 1;
+                
+                if (instructions > maxInstructions)
+                    maxInstructions = instructions;
+                perfInstructions[perfIndex] = instructions;
+
+                if (runtime > maxRuntime)
+                    maxRuntime = runtime;
+                perfRuntimes[perfIndex] = runtime;
+
+                // Update the performance display data
+                perfData.Clear();
+                perfData.Append(FormatPerfData());
+            }
+        }
+
+        string FormatPerfData()
+        {
+            StringBuilder sb = new StringBuilder();
+
+            sb.AppendLine($"Instructions: {Runtime.CurrentInstructionCount} / {Runtime.MaxInstructionCount}");
+            sb.AppendLine($"Max. Instructions: {maxInstructions} / {Runtime.MaxInstructionCount}");
+            sb.AppendLine($"Avg. Instructions: {Math.Floor(perfInstructions.Average())} / {Runtime.MaxInstructionCount}");
+            sb.AppendLine();
+            sb.AppendLine($"Last runtime: {Runtime.LastRunTimeMs:N2} ms");
+            sb.AppendLine($"Max. runtime: {maxRuntime:N4} ms");
+            sb.AppendLine($"Avg. runtime: {perfRuntimes.Average():N3} ms");
+            sb.AppendLine();
+            sb.AppendLine("Instructions per Method:");
+
+            foreach (var name in perfKnownKeys)
+            {
+                int val = perfMethods.ContainsKey(name) ? perfMethods[name] : 0;
+                sb.AppendLine($"- {name}: {val}");
+            }
+
+            return sb.ToString();
         }
 
         public void Main(string argument, UpdateType updateSource)
         {
             StartPerformanceTimer(true);
+            display.Clear(); // Clear previous frame data
 
             // Handle GPS argument input
             if (!string.IsNullOrEmpty(argument) && argument.StartsWith("GPS:"))
             {
                 ParseGPS(argument);
+                display.UpdateDisplay();
+                Echo(display.GetDisplayContent());
                 return;
             }
 
@@ -298,89 +328,88 @@ namespace IngameScript
                 TotalTime++;
                 StateTimer.Tick(true);
 
-                // Run every frame (no throttling)
-                StartPerformanceTimer();
-                Navigation.Run();
-                UpdatePerformanceData("Navigation");
-
-                StartPerformanceTimer();
-                ThrustDriver.Run();
-                UpdatePerformanceData("ThrustControl");
-
-                StartPerformanceTimer();
-                GyroDriver.Run();
-                UpdatePerformanceData("GyroControl");
-
-                StartPerformanceTimer();
-                Target = PickTarget(); // This now respects WC AI focus first
-                UpdatePerformanceData("TargetSelection");
-
-                StartPerformanceTimer();
-                AssignTarget();
-                ShootMissiles();
-                UpdatePerformanceData("WeaponManagement");
-
-                StartPerformanceTimer();
-                CheckMessages();
-                UpdatePerformanceData("Communications");
-
-                // Build ALL display content in one StringBuilder, then Echo once
-                StringBuilder displayContent = new StringBuilder();
-
-                // Get the CURRENT WC AI focus, not the old target
-                MyDetectedEntityInfo currentWcFocus = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
-                if (currentWcFocus.EntityId != 0)
+                switch (Count)
                 {
-                    displayContent.AppendLine("WC AI Focus: " + currentWcFocus.Name);
+                    case 0:
+                        StartPerformanceTimer();
+                        Navigation.Run();
+                        UpdatePerformanceData("Navigation");
+                        break;
+
+                    case 1:
+                        StartPerformanceTimer();
+                        ThrustDriver.Run();
+                        UpdatePerformanceData("ThrustControl");
+                        break;
+
+                    case 2:
+                        StartPerformanceTimer();
+                        GyroDriver.Run();
+                        UpdatePerformanceData("GyroControl");
+                        break;
+
+                    case 3:
+                        StartPerformanceTimer();
+                        Target = PickTarget();
+                        UpdatePerformanceData("TargetSelection");
+                        break;
+
+                    case 4:
+                        StartPerformanceTimer();
+                        AssignTarget();
+                        ShootMissiles();
+                        UpdatePerformanceData("WeaponManagement");
+                        break;
+
+                    case 5:
+                        StartPerformanceTimer();
+                        CheckMessages();
+                        UpdatePerformanceData("Communications");
+                        break;
+
+                    case 6:
+                        // Maybe reserve for diagnostics or extra logic
+                        break;
+
+                    case 7:
+                        // Complete the performance cycle and update display
+                        UpdatePerformanceData("FrameComplete");
+                        UpdateDisplayData();
+                        display.UpdateDisplay();
+                        break;
                 }
-                else
+
+                Count++;
+                if (Count > 7) Count = 0;
+
+                // Only echo display when we have complete frame data (every 8th tick)
+                if (Count == 0)
                 {
-                    displayContent.AppendLine("Target: " + (Target.Name ?? "None"));
+                    Echo(display.GetDisplayContent());
                 }
-
-                displayContent.AppendLine("Current Mode: " + Navigation.Name() + " " + StateTimer.Acc);
-                displayContent.AppendLine("Shield: " + MyShApi.GetShieldPercent().ToString("P0"));
-
-                if (HasWaypoint)
-                {
-                    double distToWaypoint = (Waypoint - Me.CubeGrid.GetPosition()).Length();
-                    displayContent.AppendLine($"Waypoint Distance: {distToWaypoint:N0}m");
-                }
-
-                displayContent.AppendLine("\n=== PERFORMANCE ===");
-                displayContent.Append(perfData.ToString());
-
-                // ONE Echo call with all content
-                Echo(displayContent.ToString());
             }
             else
             {
-                // Build standby display content
-                StringBuilder standbyContent = new StringBuilder();
-                standbyContent.AppendLine("Drone standing by.");
-                standbyContent.AppendLine("Run Permission: " + RunPerm.ToString());
-                standbyContent.AppendLine("Launch in: " + Countdown.ToString("0.0") + " seconds");
+                // Standby mode
+                UpdateStandbyDisplay();
+                display.UpdateDisplay();
+                Echo(display.GetDisplayContent());
 
                 string message = Comms.RecieveMessages();
                 Comms.ClearMessages();
-                standbyContent.AppendLine("Message: " + message);
-
-                // ONE Echo call for standby mode too
-                Echo(standbyContent.ToString());
+                display.AddStatusInfo("Message: " + message);
 
                 if (message == "Begin" && !Run && !RunPerm)
                 {
                     Config();
-                    Random myRand = new Random((int)Me.EntityId);
-                    Countdown = myRand.Next(1, 20);
+                    Countdown = new Random((int)Me.EntityId).Next(1, 20);
                     RunPerm = true;
                 }
                 else if (!string.IsNullOrEmpty(argument) && !Run && !RunPerm)
                 {
                     Comms.SendMessage(argument);
                     Config();
-                    Random myRand = new Random((int)Me.EntityId);
-                    Countdown = myRand.Next(1, 5);
+                    Countdown = new Random((int)Me.EntityId).Next(1, 5);
                     RunPerm = true;
                 }
 
@@ -393,6 +422,36 @@ namespace IngameScript
                     Run = true;
                 }
             }
+        }
+
+        void UpdateDisplayData()
+        {
+            // Core status information
+            MyDetectedEntityInfo currentWcFocus = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
+            string targetName = currentWcFocus.EntityId != 0 ? currentWcFocus.Name : Target.Name ?? "None";
+            display.SetTargetInfo(targetName);
+            display.SetCurrentMode(Navigation.Name() + " " + StateTimer.Acc);
+            display.SetShieldInfo(MyShApi.GetShieldPercent().ToString("P0"));
+
+            // Waypoint information
+            if (HasWaypoint)
+            {
+                double distToWaypoint = (Waypoint - Me.CubeGrid.GetPosition()).Length();
+                display.SetWaypointDistance(distToWaypoint);
+            }
+
+            // Shooting data
+            display.SetShootingData(shootAngle, shootDisplacement);
+
+            // Performance data - use the stable perfData StringBuilder
+            display.SetPerformanceData(perfData.ToString());
+        }
+
+        void UpdateStandbyDisplay()
+        {
+            display.AddStatusInfo("Drone standing by.");
+            display.AddStatusInfo("Run Permission: " + RunPerm.ToString());
+            display.AddStatusInfo("Launch in: " + Countdown.ToString("0.0") + " seconds");
         }
 
         public void Travel()
@@ -536,7 +595,7 @@ namespace IngameScript
             {
                 // Only echo errors occasionally to avoid spam
                 if (Count % 30 == 0)
-                    Echo($"WC API Error: {ex.Message}");
+                    display.AddDebugInfo($"WC API Error: {ex.Message}");
                 predictedPos = null;
             }
 
@@ -558,10 +617,6 @@ namespace IngameScript
                 jerkLpfVector += x;
             if (Lpf.Count() > 0)
                 jerkLpfVector = jerkLpfVector / Lpf.Count();
-
-            // Remove these Echo calls that were updating every tick
-            // Echo("TargetJrk: " + jerkLpfVector.Length().ToString("N3"));
-            // Echo($"Range: {currentRange:N0}m (Target: {EngageRange:N0}m)");
 
             // CONSISTENT movement - use same logic as Travel() but with EngageRange
             Vector3D vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
@@ -649,8 +704,8 @@ namespace IngameScript
             Vector3D aimVector = ThrustDriver.ForwardBlock.WorldMatrix.Forward;
             double angle = Math.Abs(Math.Acos(Vector3D.Dot(targetVec, aimVector)) - MathHelper.Pi);
             double displ = angle * (Target.Position - Me.WorldMatrix.Translation).Length();
-            Echo("Angle: " + MathHelper.ToDegrees(angle).ToString("N3"));
-            Echo("Displacement: " + displ.ToString("N3"));
+            shootAngle = MathHelper.ToDegrees(angle);
+            shootDisplacement = displ;
             try
             {
                 //if (MyWcApi.IsTargetAligned(MainWeapons.First(), Target.EntityId, MainWepMap.First().Value) && ShootOn && displ < Tolerance && jrkLpf < 10)
@@ -661,7 +716,7 @@ namespace IngameScript
             }
             catch (Exception e)
             {
-                Echo("Target not found");
+                display.AddDebugInfo("Target not found");
             }
 
             if (StateTimer.Dn || !MyWcApi.IsWeaponReadyToFire(MainWeapons.First()))
@@ -685,7 +740,7 @@ namespace IngameScript
             MyDetectedEntityInfo wcFocus = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
             if (wcFocus.EntityId != 0)
             {
-                Echo($"Using WC AI Focus: {wcFocus.Name} (ID: {wcFocus.EntityId})");
+                display.AddDebugInfo($"Using WC AI Focus: {wcFocus.Name} (ID: {wcFocus.EntityId})");
 
                 // Reset PID controllers if target changed
                 if (wcFocus.EntityId != lastId)
@@ -715,7 +770,7 @@ namespace IngameScript
                 {
                     if (target.Key.EntityId == PriorityTarget)
                     {
-                        Echo($"Using Priority Target: {target.Key.Name} (ID: {target.Key.EntityId})");
+                        display.AddDebugInfo($"Using Priority Target: {target.Key.Name} (ID: {target.Key.EntityId})");
 
                         if (target.Key.EntityId != lastId)
                             foreach (var controller in Controllers1D)
@@ -727,7 +782,7 @@ namespace IngameScript
             }
 
             // THIRD: Fall back to automatic selection only if no WC focus and no priority
-            Echo("No WC AI Focus or Priority Target - using automatic selection");
+            display.AddDebugInfo("No WC AI Focus or Priority Target - using automatic selection");
 
             if (Threats.Count == 0)
                 if (Obstacles.Count == 0)
@@ -758,7 +813,7 @@ namespace IngameScript
                 foreach (var controller in Controllers1D)
                     controller.Reset();
 
-            Echo($"Auto-selected target: {newTarget.Name} (ID: {newTarget.EntityId})");
+            display.AddDebugInfo($"Auto-selected target: {newTarget.Name} (ID: {newTarget.EntityId})");
             return newTarget;
         }
 
@@ -861,7 +916,7 @@ namespace IngameScript
                 else if (messageType.ToLower() == "AllowRedirect".ToLower())
                 {
                     AllowRedirect = !AllowRedirect;
-                    Echo($"Allow Target Redirects: {AllowRedirect}");
+                    display.AddDebugInfo($"Allow Target Redirects: {AllowRedirect}");
                 }
             }
 
@@ -875,7 +930,7 @@ namespace IngameScript
                 {
                     long targetId = (long)redirectMsg.Data;
                     MyWcApi.SetAiFocus(Me, targetId);
-                    Echo($"Target redirected to: {targetId}");
+                    display.AddDebugInfo($"Target redirected to: {targetId}");
                 }
             }
         }
@@ -950,7 +1005,7 @@ namespace IngameScript
                 }
                 catch
                 {
-                    Echo("Failed to get weapon map");
+                    display.AddDebugInfo("Failed to get weapon map");
                     MainWepMap = new Dictionary<string, int>(); // Ensure it's not null
                 }
             }
@@ -1038,6 +1093,139 @@ kThreat=1";
             Hold,
             Evade,
             Travel
+        }
+
+        // Display Manager Class
+        public class DisplayManager
+        {
+            private StringBuilder displayContent;
+            private List<string> statusInfo;
+            private List<string> debugInfo;
+            private string targetInfo;
+            private string currentMode;
+            private string shieldInfo;
+            private double waypointDistance;
+            private bool hasWaypointDistance;
+            private double shootAngle;
+            private double shootDisplacement;
+            private string performanceData;
+
+            public DisplayManager()
+            {
+                displayContent = new StringBuilder();
+                statusInfo = new List<string>();
+                debugInfo = new List<string>();
+                targetInfo = "None";
+                currentMode = "Unknown";
+                shieldInfo = "Unknown";
+                hasWaypointDistance = false;
+                shootAngle = 0;
+                shootDisplacement = 0;
+                performanceData = "No performance Information available!";
+            }
+
+            public void Clear()
+            {
+                statusInfo.Clear();
+                debugInfo.Clear();
+                hasWaypointDistance = false;
+            }
+
+            public void SetTargetInfo(string target)
+            {
+                targetInfo = target;
+            }
+
+            public void SetCurrentMode(string mode)
+            {
+                currentMode = mode;
+            }
+
+            public void SetShieldInfo(string shield)
+            {
+                shieldInfo = shield;
+            }
+
+            public void SetWaypointDistance(double distance)
+            {
+                waypointDistance = distance;
+                hasWaypointDistance = true;
+            }
+
+            public void SetShootingData(double angle, double displacement)
+            {
+                shootAngle = angle;
+                shootDisplacement = displacement;
+            }
+
+            public void SetPerformanceData(string perfData)
+            {
+                performanceData = perfData;
+            }
+
+            public void AddStatusInfo(string info)
+            {
+                statusInfo.Add(info);
+            }
+
+            public void AddDebugInfo(string info)
+            {
+                // Limit debug info to prevent spam and only add unique recent messages
+                if (debugInfo.Count > 0 && debugInfo.Last() == info)
+                    return; // Don't add duplicate consecutive messages
+                
+                debugInfo.Add(info);
+                
+                // Keep only the last 5 debug messages
+                if (debugInfo.Count > 5)
+                    debugInfo.RemoveAt(0);
+            }
+
+            public void UpdateDisplay()
+            {
+                displayContent.Clear();
+
+                // Primary status information
+                displayContent.AppendLine($"Target: {targetInfo}");
+                displayContent.AppendLine($"Current Mode: {currentMode}");
+                displayContent.AppendLine($"Shield: {shieldInfo}");
+
+                // Waypoint information if available
+                if (hasWaypointDistance)
+                {
+                    displayContent.AppendLine($"Waypoint Distance: {waypointDistance:N0}m");
+                }
+
+                // Shooting data
+                displayContent.AppendLine($"Angle: {shootAngle:N3}");
+                displayContent.AppendLine($"Displacement: {shootDisplacement:N3}");
+
+                // Additional status information
+                foreach (var info in statusInfo)
+                {
+                    displayContent.AppendLine(info);
+                }
+
+                // Debug information (only show a few recent ones to avoid spam)
+                if (debugInfo.Count > 0)
+                {
+                    displayContent.AppendLine("\n=== DEBUG ===");
+                    int debugCount = Math.Min(3, debugInfo.Count);
+                    for (int i = debugInfo.Count - debugCount; i < debugInfo.Count; i++)
+                    {
+                        displayContent.AppendLine(debugInfo[i]);
+                    }
+                }
+
+                // Performance data
+                displayContent.AppendLine("\n=== PERFORMANCE ===");
+                displayContent.Append(performanceData);
+            }
+
+            public string GetDisplayContent()
+            {
+                return displayContent.ToString();
+            }
         }
 
         public class MySelector
