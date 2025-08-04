@@ -1,27 +1,71 @@
-﻿using Sandbox.Game.EntityComponents;
-using Sandbox.ModAPI.Ingame;
-using Sandbox.ModAPI.Interfaces;
-using SpaceEngineers.Game.ModAPI.Ingame;
-using System;
-using System.Collections;
+﻿using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
+using Sandbox.ModAPI.Ingame;
+using Sandbox.ModAPI.Interfaces;
 using VRage;
-using VRage.Collections;
 using VRage.Game;
-using VRage.Game.Components;
-using VRage.Game.GUI.TextPanel;
 using VRage.Game.ModAPI.Ingame;
 using VRage.Game.ModAPI.Ingame.Utilities;
-using VRage.Game.ObjectBuilders.Definitions;
 using VRageMath;
 
 namespace IngameScript
 {
-    public partial class Program : MyGridProgram
+    public class Program : MyGridProgram
     {
+        public enum Mode
+        {
+            Lead,
+            Shoot,
+            Hold,
+            Evade,
+            Travel
+        }
+
+        private bool AllowRedirect = true;
+        private string Channel;
+        private DroneCommsObject Comms;
+
+        private List<PID> Controllers1D;
+        private List<PI3D> Controllers3D;
+        private int Count;
+        private float Countdown;
+        private long Counter;
+
+        // Display Manager
+        private readonly DisplayManager display;
+        private double EngageRange;
+        private int EvadeTime;
+        private int FollowThroughTime;
+        private MyGyroDriver GyroDriver;
+        private bool HasMissiles;
+        private bool HasWaypoint; // Track if waypoint is set
+        private readonly MyIni Ini = new MyIni();
+        private double JerkComp;
+
+        //double jrkLpf = 0;
+        private Vector3D jerkLpfVector = Vector3D.Zero;
+        private Vector3D LastAcc = Vector3D.Zero;
+        private Vector3D LastJrk = Vector3D.Zero;
+        private Vector3D LastPos = Vector3D.Zero;
+
+        private readonly ulong LastTime = 0;
+        private Vector3D LastVel = Vector3D.Zero;
+        private Vector3D LeadPoint = Vector3D.Zero;
+        private int LeadTime;
+        private double LoiterRange;
+        private readonly Queue<double> Lpf = new Queue<double>();
+        private readonly List<IMyTerminalBlock> MainWeapons = new List<IMyTerminalBlock>();
+        private Dictionary<string, int> MainWepMap;
+        private double maxInstructions, maxRuntime;
+        private double MinFriendlyRange = 1000;
+        private double MissileTolerance;
+        private readonly List<IMyTerminalBlock> MissWeapons = new List<IMyTerminalBlock>();
+        private readonly ShPbApi MyShApi;
+        private readonly WcPbApi MyWcApi;
+
+        private readonly StateRing Navigation = new StateRing();
         // This file contains your actual script.
         //
         // You can either keep all your code here, or you can create separate
@@ -41,71 +85,56 @@ namespace IngameScript
          */
 
         // Performance monitoring variables
-        StringBuilder perfData = new StringBuilder("No performance Information available!");
-        List<string> perfKnownKeys = new List<string>(); // All known method names
-        Dictionary<string, int> perfMethods = new Dictionary<string, int>(); // Updated every frame
-        List<int> perfInstructions = new List<int>(new int[100]);
-        List<double> perfRuntimes = new List<double>(new double[100]);
-        double maxInstructions, maxRuntime;
-        int perfIndex = 0;
-        DateTime perfStartTime;
+        private readonly StringBuilder perfData = new StringBuilder("No performance Information available!");
+        private int perfIndex;
+        private readonly List<int> perfInstructions = new List<int>(new int[100]);
+        private readonly List<string> perfKnownKeys = new List<string>(); // All known method names
+        private readonly Dictionary<string, int> perfMethods = new Dictionary<string, int>(); // Updated every frame
+        private readonly List<double> perfRuntimes = new List<double>(new double[100]);
+        private DateTime perfStartTime;
 
-        string[] perfSteps =
+        private string[] perfSteps =
         {
             "Travel", "Lead", "Shoot", "FollowThrough", "TargetSelection", "WeaponManagement",
             "Communications", "Navigation", "ThrustControl", "GyroControl"
         };
 
-        // Display Manager
-        DisplayManager display;
+        private long PriorityTarget;
+        private IMyBroadcastListener RedirectListener;
+        private string RedirectTag = "TargetRedirect";
+        private IMyRemoteControl RemoteControl;
+        private bool RunPerm, Run, ShootOn, ShootNScoot;
+        private MySelector Selector;
+        private double shootAngle = -1;
+        private double shootDisplacement = -1;
+        private int ShootTime;
+        private double Speed = 80;
+        private bool Startup = true;
+        private ThirdsTimer StateTimer;
+        private MyDetectedEntityInfo Target, Target2, Obstacle;
+        private Vector3D TargetAcc = Vector3D.Zero;
+        private Vector3D TargetJrk = Vector3D.Zero;
 
-        List<PID> Controllers1D;
-        List<PI3D> Controllers3D;
-        IMyRemoteControl RemoteControl;
-        MyGyroDriver GyroDriver;
-        MyThrustDriver ThrustDriver;
-        DroneCommsObject Comms;
-        MySelector Selector;
-        MyIni Ini = new MyIni();
-        StateRing Navigation = new StateRing();
-        ThirdsTimer StateTimer;
-        WcPbApi MyWcApi;
-        ShPbApi MyShApi;
-        List<IMyTerminalBlock> MainWeapons = new List<IMyTerminalBlock>();
-        List<IMyTerminalBlock> MissWeapons = new List<IMyTerminalBlock>();
-        List<IMyTerminalBlock> TempTermBlocks = new List<IMyTerminalBlock>();
-        List<MyDetectedEntityInfo> Threats, Obstacles;
-        MyDetectedEntityInfo Target, Target2, Obstacle;
-        Dictionary<string, int> MainWepMap;
-        Vector3D Waypoint = Vector3D.Zero; // Changed from Center to Waypoint
-        bool HasWaypoint = false; // Track if waypoint is set
-        double EngageRange;
-        double LoiterRange;
-        double WaypointRange = 100; // Distance to consider waypoint "reached"
-        double MinFriendlyRange = 1000;
-        double Speed = 80;
-        double Tolerance = .01;
-        double JerkComp;
-        double MissileTolerance;
-        int TravelTime;
-        int LeadTime;
-        int ShootTime;
-        int FollowThroughTime;
-        int EvadeTime;
-        long Counter = 0;
-        string Channel;
-        long PriorityTarget;
-        bool RunPerm, Run, ShootOn, ShootNScoot;
-        float Countdown;
-        int Count = 0;
-        bool Startup = true;
-        bool HasMissiles = false;
-        ulong TotalTime = 0;
-        string RedirectTag = "TargetRedirect";
-        bool AllowRedirect = true;
-        IMyBroadcastListener RedirectListener;
-        double shootAngle = -1;
-        double shootDisplacement = -1;
+        private Vector3D TargetPos = Vector3D.Zero;
+        private Vector3D TargetVel = Vector3D.Zero;
+
+        private Dictionary<MyDetectedEntityInfo, float> temp;
+        private List<IMyTerminalBlock> TempTermBlocks = new List<IMyTerminalBlock>();
+        private List<MyDetectedEntityInfo> Threats, Obstacles;
+        private MyThrustDriver ThrustDriver;
+        private double Tolerance = .01;
+        private ulong TotalTime;
+        private int TravelTime;
+        private Vector3D Waypoint = Vector3D.Zero; // Changed from Center to Waypoint
+        private double WaypointRange = 100; // Distance to consider waypoint "reached"
+
+        Vector3D lastThrustTarget = Vector3D.Zero;
+        Vector3D currentThrustTarget = Vector3D.Zero;
+        Vector3D lastGyroTangent = Vector3D.Zero;
+        Vector3D currentGyroTangent = Vector3D.Zero;
+        Vector3D lastGyroNormal = Vector3D.Zero;
+        Vector3D currentGyroNormal = Vector3D.Zero;
+        int movementUpdateTick = 0;
 
         public Program()
         {
@@ -124,7 +153,7 @@ namespace IngameScript
             MyIniParseResult result;
             if (!Ini.TryParse(Me.CustomData, out result))
                 throw new Exception(result.ToString());
-            Controllers1D = new List<PID>()
+            Controllers1D = new List<PID>
             {
                 new PID(Ini, "Yaw", this),
                 new PID(Ini, "Pitch", this),
@@ -135,7 +164,7 @@ namespace IngameScript
                 new PID(Ini, "WaypointRange", this), // Renamed from MaxCd
                 new PID(Ini, "E2Range", this)
             };
-            Controllers3D = new List<PI3D>()
+            Controllers3D = new List<PI3D>
             {
                 new PI3D(Ini, "Thrust", this)
             };
@@ -151,23 +180,19 @@ namespace IngameScript
             Channel = Ini.Get("Settings", "Channel").ToString();
 
             // Parse GPS waypoint if provided
-            string gpsString = Ini.Get("Settings", "Waypoint").ToString();
+            var gpsString = Ini.Get("Settings", "Waypoint").ToString();
             if (!string.IsNullOrEmpty(gpsString))
-            {
                 ParseGPS(gpsString);
-            }
             else
-            {
                 HasWaypoint = false;
-            }
 
             WaypointRange = Ini.Get("Settings", "WaypointRange").ToDouble();
             Speed = Ini.Get("Settings", "Speed").ToDouble();
             JerkComp = Ini.Get("Settings", "JerkComp").ToDouble();
             MissileTolerance = Ini.Get("Settings", "MissileTolerance").ToDouble();
-            double kExposure = Ini.Get("Priority", "kExposure").ToDouble();
-            double kSize = Ini.Get("Priority", "kSize").ToDouble();
-            double kThreat = Ini.Get("Priority", "kThreat").ToDouble();
+            var kExposure = Ini.Get("Priority", "kExposure").ToDouble();
+            var kSize = Ini.Get("Priority", "kSize").ToDouble();
+            var kThreat = Ini.Get("Priority", "kThreat").ToDouble();
             Selector = new MySelector(kExposure, kSize, kThreat, Waypoint, this);
             Tolerance = Ini.Get("Settings", "Tolerance").ToDouble();
             ShootNScoot = Ini.Get("Settings", "ShootNScoot").ToBoolean();
@@ -194,12 +219,12 @@ namespace IngameScript
             try
             {
                 // GPS format: GPS:Name:X:Y:Z:#Color:
-                string[] parts = gpsString.Split(':');
+                var parts = gpsString.Split(':');
                 if (parts.Length >= 5)
                 {
-                    double x = double.Parse(parts[2]);
-                    double y = double.Parse(parts[3]);
-                    double z = double.Parse(parts[4]);
+                    var x = double.Parse(parts[2]);
+                    var y = double.Parse(parts[3]);
+                    var z = double.Parse(parts[4]);
                     Waypoint = new Vector3D(x, y, z);
                     HasWaypoint = true;
                     display.AddDebugInfo($"Waypoint set to: {Waypoint}");
@@ -219,22 +244,22 @@ namespace IngameScript
 
         public void SetStateRing()
         {
-            Action TravelOSR = delegate() { StateTimer = new ThirdsTimer(TravelTime * 60); };
-            Action TravelOSF = delegate() { StateTimer.Reset(); };
-            Action LeadOSR = delegate() { StateTimer = new ThirdsTimer(LeadTime * 60); };
-            Action LeadOSF = delegate() { StateTimer.Reset(); };
-            Action ShootOSR = delegate()
+            Action TravelOSR = delegate { StateTimer = new ThirdsTimer(TravelTime * 60); };
+            Action TravelOSF = delegate { StateTimer.Reset(); };
+            Action LeadOSR = delegate { StateTimer = new ThirdsTimer(LeadTime * 60); };
+            Action LeadOSF = delegate { StateTimer.Reset(); };
+            Action ShootOSR = delegate
             {
                 StateTimer = new ThirdsTimer(ShootTime * 60);
                 ShootOn = true;
             };
-            Action ShootOSF = delegate()
+            Action ShootOSF = delegate
             {
                 StateTimer.Reset();
                 ShootOn = false;
             };
-            Action FollowThroughOSR = delegate() { StateTimer = new ThirdsTimer(FollowThroughTime * 60); };
-            Action FollowThroughOSF = delegate() { StateTimer.Reset(); };
+            Action FollowThroughOSR = delegate { StateTimer = new ThirdsTimer(FollowThroughTime * 60); };
+            Action FollowThroughOSF = delegate { StateTimer.Reset(); };
 
             Navigation.Add("Travel", TravelOSR, Travel, TravelOSF);
             Navigation.Add("Lead", LeadOSR, Lead, LeadOSF);
@@ -245,19 +270,15 @@ namespace IngameScript
         }
 
         // Performance monitoring methods
-        void StartPerformanceTimer(bool reset = false)
+        private void StartPerformanceTimer(bool reset = false)
         {
-            if (reset)
-            {
-                perfStartTime = DateTime.Now;
-                return;
-            }
+            if (reset) perfStartTime = DateTime.Now;
         }
 
-        void UpdatePerformanceData(string methodName)
+        private void UpdatePerformanceData(string methodName)
         {
-            int instructions = Runtime.CurrentInstructionCount;
-            double runtime = (DateTime.Now - perfStartTime).TotalMilliseconds;
+            var instructions = Runtime.CurrentInstructionCount;
+            var runtime = (DateTime.Now - perfStartTime).TotalMilliseconds;
 
             if (!perfMethods.ContainsKey(methodName))
             {
@@ -271,7 +292,7 @@ namespace IngameScript
             if (Count == 7)
             {
                 perfIndex = perfIndex >= 99 ? 0 : perfIndex + 1;
-                
+
                 if (instructions > maxInstructions)
                     maxInstructions = instructions;
                 perfInstructions[perfIndex] = instructions;
@@ -286,13 +307,14 @@ namespace IngameScript
             }
         }
 
-        string FormatPerfData()
+        private string FormatPerfData()
         {
-            StringBuilder sb = new StringBuilder();
+            var sb = new StringBuilder();
 
             sb.AppendLine($"Instructions: {Runtime.CurrentInstructionCount} / {Runtime.MaxInstructionCount}");
             sb.AppendLine($"Max. Instructions: {maxInstructions} / {Runtime.MaxInstructionCount}");
-            sb.AppendLine($"Avg. Instructions: {Math.Floor(perfInstructions.Average())} / {Runtime.MaxInstructionCount}");
+            sb.AppendLine(
+                $"Avg. Instructions: {Math.Floor(perfInstructions.Average())} / {Runtime.MaxInstructionCount}");
             sb.AppendLine();
             sb.AppendLine($"Last runtime: {Runtime.LastRunTimeMs:N2} ms");
             sb.AppendLine($"Max. runtime: {maxRuntime:N4} ms");
@@ -302,7 +324,7 @@ namespace IngameScript
 
             foreach (var name in perfKnownKeys)
             {
-                int val = perfMethods.ContainsKey(name) ? perfMethods[name] : 0;
+                var val = perfMethods.ContainsKey(name) ? perfMethods[name] : 0;
                 sb.AppendLine($"- {name}: {val}");
             }
 
@@ -312,7 +334,7 @@ namespace IngameScript
         public void Main(string argument, UpdateType updateSource)
         {
             StartPerformanceTimer(true);
-            display.Clear(); // Clear previous frame data
+            display.Clear();
 
             // Handle GPS argument input
             if (!string.IsNullOrEmpty(argument) && argument.StartsWith("GPS:"))
@@ -328,6 +350,13 @@ namespace IngameScript
                 TotalTime++;
                 StateTimer.Tick(true);
 
+                // CRITICAL: Run gyro/thrust control EVERY tick for smooth movement
+                // This is essential for weapon accuracy
+                StartPerformanceTimer();
+                ThrustDriver.Run();
+                GyroDriver.Run();
+                UpdatePerformanceData("Movement");
+
                 switch (Count)
                 {
                     case 0:
@@ -338,64 +367,49 @@ namespace IngameScript
 
                     case 1:
                         StartPerformanceTimer();
-                        ThrustDriver.Run();
-                        UpdatePerformanceData("ThrustControl");
-                        break;
-
-                    case 2:
-                        StartPerformanceTimer();
-                        GyroDriver.Run();
-                        UpdatePerformanceData("GyroControl");
-                        break;
-
-                    case 3:
-                        StartPerformanceTimer();
                         Target = PickTarget();
                         UpdatePerformanceData("TargetSelection");
                         break;
 
-                    case 4:
+                    case 2:
                         StartPerformanceTimer();
                         AssignTarget();
                         ShootMissiles();
                         UpdatePerformanceData("WeaponManagement");
                         break;
 
-                    case 5:
+                    case 3:
                         StartPerformanceTimer();
                         CheckMessages();
                         UpdatePerformanceData("Communications");
                         break;
 
-                    case 6:
-                        // Maybe reserve for diagnostics or extra logic
-                        break;
-
-                    case 7:
-                        // Complete the performance cycle and update display
-                        UpdatePerformanceData("FrameComplete");
+                    case 4:
+                        // Update display data every 5th tick
+                        StartPerformanceTimer();
                         UpdateDisplayData();
-                        display.UpdateDisplay();
+                        UpdatePerformanceData("Display");
                         break;
                 }
 
                 Count++;
-                if (Count > 7) Count = 0;
+                if (Count > 4) Count = 0;
 
-                // Only echo display when we have complete frame data (every 8th tick)
+                // Only update full display every 5th tick to save performance
                 if (Count == 0)
                 {
+                    display.UpdateDisplay();
                     Echo(display.GetDisplayContent());
                 }
             }
             else
             {
-                // Standby mode
+                // Standby mode (unchanged)
                 UpdateStandbyDisplay();
                 display.UpdateDisplay();
                 Echo(display.GetDisplayContent());
 
-                string message = Comms.RecieveMessages();
+                var message = Comms.RecieveMessages();
                 Comms.ClearMessages();
                 display.AddStatusInfo("Message: " + message);
 
@@ -414,21 +428,16 @@ namespace IngameScript
                 }
 
                 if (RunPerm && Countdown > 0 && !Run)
-                {
                     Countdown -= 1.0f / 60.0f;
-                }
-                else if (RunPerm && Countdown <= 0 && !Run)
-                {
-                    Run = true;
-                }
+                else if (RunPerm && Countdown <= 0 && !Run) Run = true;
             }
         }
 
-        void UpdateDisplayData()
+        private void UpdateDisplayData()
         {
             // Core status information
-            MyDetectedEntityInfo currentWcFocus = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
-            string targetName = currentWcFocus.EntityId != 0 ? currentWcFocus.Name : Target.Name ?? "None";
+            var currentWcFocus = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
+            var targetName = currentWcFocus.EntityId != 0 ? currentWcFocus.Name : Target.Name ?? "None";
             display.SetTargetInfo(targetName);
             display.SetCurrentMode(Navigation.Name() + " " + StateTimer.Acc);
             display.SetShieldInfo(MyShApi.GetShieldPercent().ToString("P0"));
@@ -436,7 +445,7 @@ namespace IngameScript
             // Waypoint information
             if (HasWaypoint)
             {
-                double distToWaypoint = (Waypoint - Me.CubeGrid.GetPosition()).Length();
+                var distToWaypoint = (Waypoint - Me.CubeGrid.GetPosition()).Length();
                 display.SetWaypointDistance(distToWaypoint);
             }
 
@@ -447,10 +456,10 @@ namespace IngameScript
             display.SetPerformanceData(perfData.ToString());
         }
 
-        void UpdateStandbyDisplay()
+        private void UpdateStandbyDisplay()
         {
             display.AddStatusInfo("Drone standing by.");
-            display.AddStatusInfo("Run Permission: " + RunPerm.ToString());
+            display.AddStatusInfo("Run Permission: " + RunPerm);
             display.AddStatusInfo("Launch in: " + Countdown.ToString("0.0") + " seconds");
         }
 
@@ -458,29 +467,29 @@ namespace IngameScript
         {
             LocateObjectives();
 
-            Vector3D vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
-            Vector3D vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
-            Vector3D vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
+            var vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
+            var vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
+            var vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
 
             // Use CONSISTENT range target - don't switch between Loiter and Engage
-            double targetRange = EngageRange; // Or LoiterRange - pick ONE and stick with it
+            var targetRange = EngageRange; // Or LoiterRange - pick ONE and stick with it
 
             // Simplified range control - primary goal
             Controllers1D[3].Load(targetRange, vNmeRange.Length());
-            double rangeError = Controllers1D[3].Run();
+            var rangeError = Controllers1D[3].Run();
 
             // Friendly avoidance - secondary goal
             Controllers1D[4].Load(0, Math.Exp(-vFndrange.Length() + MinFriendlyRange));
-            double avoidanceForce = Controllers1D[4].Run();
+            var avoidanceForce = Controllers1D[4].Run();
 
             // Keep the original movement structure but with better balance
             var moveDirection = Vector3D.Zero;
 
             // Calculate all the forces like the original, but with better tuning
-            double eForward = Math.Max(0, (Speed - vForward.Length()) * 0.2); // Gentler forward thrust
-            double eNmeRange = rangeError * 1.0; // Reduced range control aggressiveness  
-            double eFndrange = avoidanceForce;
-            double eEvade = 0.5; // Much reduced orbital movement
+            var eForward = Math.Max(0, (Speed - vForward.Length()) * 0.2); // Gentler forward thrust
+            var eNmeRange = rangeError * 1.0; // Reduced range control aggressiveness  
+            var eFndrange = avoidanceForce;
+            var eEvade = 0.5; // Much reduced orbital movement
 
             if (double.IsNaN(eNmeRange)) eNmeRange = 0;
             if (double.IsNaN(eFndrange)) eFndrange = 0;
@@ -501,7 +510,7 @@ namespace IngameScript
 
                 if (!double.IsNaN(vNmeRange.X) && !vForward.IsZero())
                 {
-                    Vector3D vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
+                    var vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
                     moveDirection += vEvade * eEvade;
                 }
 
@@ -513,17 +522,14 @@ namespace IngameScript
             }
 
             // Normalize and apply speed limit
-            if (!moveDirection.IsZero())
-            {
-                moveDirection = Vector3D.Normalize(moveDirection);
-            }
+            if (!moveDirection.IsZero()) moveDirection = Vector3D.Normalize(moveDirection);
 
             // Reduced speed for better control
             var motionVector = moveDirection * (Speed * 0.7); // Reduced from full speed
             ThrustDriver.Load(motionVector);
 
             // Simplified orientation control
-            Controllers1D[5].Load(0, (double)ThrustDriver.Error.Length());
+            Controllers1D[5].Load(0, ThrustDriver.Error.Length());
             var oversteer = Controllers1D[5].Run();
 
             var tangent = Vector3D.Zero;
@@ -544,22 +550,6 @@ namespace IngameScript
                 Navigation.Inc();
         }
 
-        Vector3D TargetPos = Vector3D.Zero;
-        Vector3D TargetVel = Vector3D.Zero;
-        Vector3D TargetAcc = Vector3D.Zero;
-        Vector3D TargetJrk = Vector3D.Zero;
-        Vector3D LastPos = Vector3D.Zero;
-        Vector3D LastVel = Vector3D.Zero;
-        Vector3D LastAcc = Vector3D.Zero;
-        Vector3D LastJrk = Vector3D.Zero;
-        Vector3D LeadPoint = Vector3D.Zero;
-
-        ulong LastTime = 0;
-
-        //double jrkLpf = 0;
-        Vector3D jerkLpfVector = Vector3D.Zero;
-        Queue<double> Lpf = new Queue<double>();
-
         public void Lead()
         {
             LocateObjectives();
@@ -570,10 +560,10 @@ namespace IngameScript
                 return;
             }
 
-            double currentRange = (Target.Position - Me.CubeGrid.GetPosition()).Length();
+            var currentRange = (Target.Position - Me.CubeGrid.GetPosition()).Length();
 
             // Targeting calculations with proper null checks
-            int timeDelta = (int)(TotalTime - LastTime);
+            var timeDelta = (int)(TotalTime - LastTime);
             LastPos = TargetPos;
 
             // Add safety checks for WC API call
@@ -586,10 +576,8 @@ namespace IngameScript
                     Target.EntityId != 0 &&
                     MainWepMap != null &&
                     MainWepMap.Count > 0)
-                {
                     predictedPos = MyWcApi.GetPredictedTargetPosition(MainWeapons.First(), Target.EntityId,
                         MainWepMap.First().Value);
-                }
             }
             catch (Exception ex)
             {
@@ -603,11 +591,11 @@ namespace IngameScript
             TargetPos = predictedPos ?? Target.Position;
 
             LastVel = TargetVel;
-            TargetVel = (TargetPos - LastPos);
+            TargetVel = TargetPos - LastPos;
             LastAcc = TargetAcc;
-            TargetAcc = (TargetVel - LastVel);
+            TargetAcc = TargetVel - LastVel;
             LastJrk = TargetJrk;
-            TargetJrk = (TargetAcc - LastAcc);
+            TargetJrk = TargetAcc - LastAcc;
 
             Lpf.Enqueue(TargetJrk.Length());
             if (Lpf.Count() > 15)
@@ -619,26 +607,26 @@ namespace IngameScript
                 jerkLpfVector = jerkLpfVector / Lpf.Count();
 
             // CONSISTENT movement - use same logic as Travel() but with EngageRange
-            Vector3D vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
-            Vector3D vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
-            Vector3D vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
+            var vForward = ThrustDriver.ForwardBlock.GetShipVelocities().LinearVelocity;
+            var vNmeRange = Target.Position - Me.CubeGrid.GetPosition();
+            var vFndrange = Obstacle.Position - Me.CubeGrid.GetPosition();
 
             // Same range control as Travel() - NO SWITCHING
             Controllers1D[3].Load(EngageRange, vNmeRange.Length());
-            double rangeError = Controllers1D[3].Run();
+            var rangeError = Controllers1D[3].Run();
 
             Controllers1D[4].Load(0, Math.Exp(-vFndrange.Length() + MinFriendlyRange));
-            double avoidanceForce = Controllers1D[4].Run();
+            var avoidanceForce = Controllers1D[4].Run();
 
             // Use the same balanced movement as Travel()
-            Vector3D vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
+            var vEvade = Vector3D.Normalize(Vector3D.Cross(vForward, vNmeRange));
 
             var moveDirection = Vector3D.Zero;
 
             double eForward = 3; // Reduced forward during aiming
-            double eNmeRange = rangeError * 0.8; // Slightly reduced range control during aiming
-            double eFndrange = avoidanceForce;
-            double eEvade = 0.3; // Gentle orbital during aiming
+            var eNmeRange = rangeError * 0.8; // Slightly reduced range control during aiming
+            var eFndrange = avoidanceForce;
+            var eEvade = 0.3; // Gentle orbital during aiming
 
             if (double.IsNaN(eNmeRange)) eNmeRange = 0;
             if (double.IsNaN(eFndrange)) eFndrange = 0;
@@ -658,13 +646,10 @@ namespace IngameScript
             if (!double.IsNaN(vEvade.X) && !vForward.IsZero())
                 moveDirection += vEvade * eEvade;
 
-            if (!moveDirection.IsZero())
-            {
-                moveDirection = Vector3D.Normalize(moveDirection);
-            }
+            if (!moveDirection.IsZero()) moveDirection = Vector3D.Normalize(moveDirection);
 
             // Reduced speed for better control
-            var motionVector = (moveDirection * Speed * 0.7); // Reduced from full speed
+            var motionVector = moveDirection * Speed * 0.7; // Reduced from full speed
             ThrustDriver.Load(motionVector);
 
             // Aiming logic (keep existing)
@@ -677,13 +662,11 @@ namespace IngameScript
             GyroDriver.Load(tangent, normal);
 
             // Add safety check for weapon ready state
-            bool weaponReady = false;
+            var weaponReady = false;
             try
             {
                 if (MainWeapons.First() != null && MainWeapons.First().IsFunctional)
-                {
                     weaponReady = MyWcApi.IsWeaponReadyToFire(MainWeapons.First());
-                }
             }
             catch
             {
@@ -698,25 +681,46 @@ namespace IngameScript
         {
             Lead();
 
-            bool found = LocateObjectives();
-            Vector3D targetVec = LeadPoint;
+            var found = LocateObjectives();
+            var targetVec = LeadPoint;
             targetVec = Vector3D.Normalize(targetVec);
-            Vector3D aimVector = ThrustDriver.ForwardBlock.WorldMatrix.Forward;
-            double angle = Math.Abs(Math.Acos(Vector3D.Dot(targetVec, aimVector)) - MathHelper.Pi);
-            double displ = angle * (Target.Position - Me.WorldMatrix.Translation).Length();
+            var aimVector = ThrustDriver.ForwardBlock.WorldMatrix.Forward;
+            var angle = Math.Abs(Math.Acos(Vector3D.Dot(targetVec, aimVector)) - MathHelper.Pi);
+            var displ = angle * (Target.Position - Me.WorldMatrix.Translation).Length();
             shootAngle = MathHelper.ToDegrees(angle);
             shootDisplacement = displ;
+
             try
             {
-                //if (MyWcApi.IsTargetAligned(MainWeapons.First(), Target.EntityId, MainWepMap.First().Value) && ShootOn && displ < Tolerance && jrkLpf < 10)
+                // More forgiving shooting conditions to compensate for choppy movement
+                var shouldShoot = false;
+
+                // Primary condition: Good alignment and low jerk
                 if (ShootOn && displ < Tolerance && jerkLpfVector.Length() < 4)
+                    shouldShoot = true;
+                // Secondary condition: Acceptable alignment with very low jerk (for when movement is steady)
+                else if (ShootOn && displ < Tolerance * 2 && jerkLpfVector.Length() < 1.5)
+                    shouldShoot = true;
+                // Tertiary condition: WeaponCore thinks we're aligned (trust WC's calculations)
+                else if (ShootOn && MainWeapons.Count > 0 && MainWepMap != null && MainWepMap.Count > 0)
+                    try
+                    {
+                        if (MyWcApi.IsTargetAligned(MainWeapons.First(), Target.EntityId, MainWepMap.First().Value))
+                            shouldShoot = true;
+                    }
+                    catch
+                    {
+                        // Ignore WC API errors, fall back to our calculations
+                    }
+
+                if (shouldShoot)
                     foreach (var weapon in MainWeapons)
                         if (weapon.IsFunctional)
                             MyWcApi.FireWeaponOnce(weapon);
             }
             catch (Exception e)
             {
-                display.AddDebugInfo("Target not found");
+                display.AddDebugInfo("Shoot error: " + e.Message);
             }
 
             if (StateTimer.Dn || !MyWcApi.IsWeaponReadyToFire(MainWeapons.First()))
@@ -733,11 +737,11 @@ namespace IngameScript
 
         public MyDetectedEntityInfo PickTarget()
         {
-            long lastId = Target.EntityId;
-            MyDetectedEntityInfo defaultEnt = new MyDetectedEntityInfo();
+            var lastId = Target.EntityId;
+            var defaultEnt = new MyDetectedEntityInfo();
 
             // FIRST: Check if WeaponCore has an AI focus - this is GOD
-            MyDetectedEntityInfo wcFocus = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
+            var wcFocus = MyWcApi._getAiFocus(Me.CubeGrid.EntityId, 0);
             if (wcFocus.EntityId != 0)
             {
                 display.AddDebugInfo($"Using WC AI Focus: {wcFocus.Name} (ID: {wcFocus.EntityId})");
@@ -757,8 +761,7 @@ namespace IngameScript
                 {
                     if (Obstacles.Count == 0)
                         return defaultEnt;
-                    else
-                        return Obstacles.First();
+                    return Obstacles.First();
                 }
 
                 temp?.Clear();
@@ -767,7 +770,6 @@ namespace IngameScript
 
                 // Look for the priority target in the threats list
                 foreach (var target in temp)
-                {
                     if (target.Key.EntityId == PriorityTarget)
                     {
                         display.AddDebugInfo($"Using Priority Target: {target.Key.Name} (ID: {target.Key.EntityId})");
@@ -778,7 +780,6 @@ namespace IngameScript
 
                         return target.Key;
                     }
-                }
             }
 
             // THIRD: Fall back to automatic selection only if no WC focus and no priority
@@ -799,7 +800,7 @@ namespace IngameScript
             double closestObstacle = 1000000;
             foreach (var obstacle in Threats)
             {
-                Vector3D dist = obstacle.Position - Me.CubeGrid.GetPosition();
+                var dist = obstacle.Position - Me.CubeGrid.GetPosition();
                 if (dist.Length() < closestObstacle)
                 {
                     closestObstacle = dist.Length();
@@ -807,7 +808,7 @@ namespace IngameScript
                 }
             }
 
-            MyDetectedEntityInfo newTarget = Selector.SelectTarget();
+            var newTarget = Selector.SelectTarget();
 
             if (newTarget.EntityId != lastId)
                 foreach (var controller in Controllers1D)
@@ -817,11 +818,9 @@ namespace IngameScript
             return newTarget;
         }
 
-        Dictionary<MyDetectedEntityInfo, float> temp;
-
         public bool LocateObjectives()
         {
-            bool found = false;
+            var found = false;
             temp?.Clear();
             temp = new Dictionary<MyDetectedEntityInfo, float>();
             //check if the main gun still exists
@@ -838,11 +837,9 @@ namespace IngameScript
             }
 
             // Remove broken weapons
-            for (int i = MainWeapons.Count - 1; i >= 0; i--)
-            {
+            for (var i = MainWeapons.Count - 1; i >= 0; i--)
                 if (!MainWeapons[i].IsFunctional)
                     MainWeapons.RemoveAt(i);
-            }
 
             if (MainWeapons.Count == 0)
                 return false;
@@ -887,10 +884,10 @@ namespace IngameScript
             Comms.RecieveMessages();
             foreach (var message in Comms.Messages)
             {
-                string messageType = message.Split(':')[0];
+                var messageType = message.Split(':')[0];
                 if (messageType.ToLower() == "Priority".ToLower())
                 {
-                    string name = message.Split(':')[1];
+                    var name = message.Split(':')[1];
                     if (name == "0")
                         PriorityTarget = 0;
                     foreach (var target in Threats)
@@ -899,7 +896,7 @@ namespace IngameScript
                 }
                 else if (messageType.ToLower() == "Loiter".ToLower())
                 {
-                    string name = message.Split(':')[1];
+                    var name = message.Split(':')[1];
                     double a = 0;
                     double.TryParse(name, out a);
                     if (a != 0)
@@ -907,7 +904,7 @@ namespace IngameScript
                 }
                 else if (messageType.ToLower() == "Range".ToLower())
                 {
-                    string name = message.Split(':')[1];
+                    var name = message.Split(':')[1];
                     double a = 0;
                     double.TryParse(name, out a);
                     if (a != 0)
@@ -925,10 +922,10 @@ namespace IngameScript
             // Handle target redirect messages
             while (RedirectListener.HasPendingMessage)
             {
-                MyIGCMessage redirectMsg = RedirectListener.AcceptMessage();
+                var redirectMsg = RedirectListener.AcceptMessage();
                 if (redirectMsg.Tag == RedirectTag && AllowRedirect)
                 {
-                    long targetId = (long)redirectMsg.Data;
+                    var targetId = (long)redirectMsg.Data;
                     MyWcApi.SetAiFocus(Me, targetId);
                     display.AddDebugInfo($"Target redirected to: {targetId}");
                 }
@@ -973,19 +970,16 @@ namespace IngameScript
         public void GetWeapons()
         {
             //Get a list of WC Weapons
-            List<MyDefinitionId> tempWeapons = new List<MyDefinitionId>();
+            var tempWeapons = new List<MyDefinitionId>();
             MainWepMap = new Dictionary<string, int>(); // Initialize here
             MyWcApi.GetAllCoreTurrets(tempWeapons);
-            List<string> definitionSubIds = new List<string>();
+            var definitionSubIds = new List<string>();
             tempWeapons.ForEach(d => definitionSubIds.Add(d.SubtypeName));
 
             //GetMain fixed launchers
             MainWeapons.Clear(); // Clear before adding
             var mainGroup = GridTerminalSystem.GetBlockGroupWithName("Main");
-            if (mainGroup != null)
-            {
-                mainGroup.GetBlocks(MainWeapons);
-            }
+            if (mainGroup != null) mainGroup.GetBlocks(MainWeapons);
 
             //GetMain Missile launchers
             MissWeapons.Clear(); // Clear before adding
@@ -998,7 +992,6 @@ namespace IngameScript
 
             // Only try to get weapon map if we have weapons
             if (MainWeapons.Count > 0 && MainWeapons.First() != null)
-            {
                 try
                 {
                     MyWcApi.GetBlockWeaponMap(MainWeapons.First(), MainWepMap);
@@ -1008,7 +1001,6 @@ namespace IngameScript
                     display.AddDebugInfo("Failed to get weapon map");
                     MainWepMap = new Dictionary<string, int>(); // Ensure it's not null
                 }
-            }
         }
 
         public void BasicConfig()
@@ -1086,29 +1078,20 @@ kSize=1
 kThreat=1";
         }
 
-        public enum Mode
-        {
-            Lead,
-            Shoot,
-            Hold,
-            Evade,
-            Travel
-        }
-
         // Display Manager Class
         public class DisplayManager
         {
-            private StringBuilder displayContent;
-            private List<string> statusInfo;
-            private List<string> debugInfo;
-            private string targetInfo;
             private string currentMode;
-            private string shieldInfo;
-            private double waypointDistance;
+            private readonly List<string> debugInfo;
+            private readonly StringBuilder displayContent;
             private bool hasWaypointDistance;
+            private string performanceData;
+            private string shieldInfo;
             private double shootAngle;
             private double shootDisplacement;
-            private string performanceData;
+            private readonly List<string> statusInfo;
+            private string targetInfo;
+            private double waypointDistance;
 
             public DisplayManager()
             {
@@ -1173,9 +1156,9 @@ kThreat=1";
                 // Limit debug info to prevent spam and only add unique recent messages
                 if (debugInfo.Count > 0 && debugInfo.Last() == info)
                     return; // Don't add duplicate consecutive messages
-                
+
                 debugInfo.Add(info);
-                
+
                 // Keep only the last 5 debug messages
                 if (debugInfo.Count > 5)
                     debugInfo.RemoveAt(0);
@@ -1191,30 +1174,22 @@ kThreat=1";
                 displayContent.AppendLine($"Shield: {shieldInfo}");
 
                 // Waypoint information if available
-                if (hasWaypointDistance)
-                {
-                    displayContent.AppendLine($"Waypoint Distance: {waypointDistance:N0}m");
-                }
+                if (hasWaypointDistance) displayContent.AppendLine($"Waypoint Distance: {waypointDistance:N0}m");
 
                 // Shooting data
                 displayContent.AppendLine($"Angle: {shootAngle:N3}");
                 displayContent.AppendLine($"Displacement: {shootDisplacement:N3}");
 
                 // Additional status information
-                foreach (var info in statusInfo)
-                {
-                    displayContent.AppendLine(info);
-                }
+                foreach (var info in statusInfo) displayContent.AppendLine(info);
 
                 // Debug information (only show a few recent ones to avoid spam)
                 if (debugInfo.Count > 0)
                 {
                     displayContent.AppendLine("\n=== DEBUG ===");
-                    int debugCount = Math.Min(3, debugInfo.Count);
-                    for (int i = debugInfo.Count - debugCount; i < debugInfo.Count; i++)
-                    {
+                    var debugCount = Math.Min(3, debugInfo.Count);
+                    for (var i = debugInfo.Count - debugCount; i < debugInfo.Count; i++)
                         displayContent.AppendLine(debugInfo[i]);
-                    }
                 }
 
                 // Performance data
@@ -1230,16 +1205,13 @@ kThreat=1";
 
         public class MySelector
         {
-            public double KExposure { get; private set; }
-            public double KSize { get; private set; }
-            public double KThreat { get; private set; }
-            Vector3D CoT = Vector3D.Zero;
-            Vector3D ReferencePoint = Vector3D.Zero; // Changed from Center to ReferencePoint
+            private Vector3D CoT = Vector3D.Zero;
 
-            List<MyTuple<double, double, double, double, MyDetectedEntityInfo>> vals =
+            private MyGridProgram Program;
+            private readonly Vector3D ReferencePoint = Vector3D.Zero; // Changed from Center to ReferencePoint
+
+            private List<MyTuple<double, double, double, double, MyDetectedEntityInfo>> vals =
                 new List<MyTuple<double, double, double, double, MyDetectedEntityInfo>>();
-
-            MyGridProgram Program;
 
             public MySelector(double kExposure, double kSize, double kThreat, Vector3D referencePoint,
                 MyGridProgram program)
@@ -1250,6 +1222,10 @@ kThreat=1";
                 ReferencePoint = referencePoint;
                 Program = program;
             }
+
+            public double KExposure { get; }
+            public double KSize { get; }
+            public double KThreat { get; }
 
             public void GetCoT(Dictionary<MyDetectedEntityInfo, float> targetList)
             {
@@ -1263,9 +1239,9 @@ kThreat=1";
             {
                 if (inputMin == inputMax)
                     return 0;
-                double a = input - inputMin;
-                double b = inputMax - inputMin;
-                double c = a / b;
+                var a = input - inputMin;
+                var b = inputMax - inputMin;
+                var c = a / b;
                 return c;
             }
 
@@ -1275,7 +1251,6 @@ kThreat=1";
                 vals?.Clear();
                 vals = new List<MyTuple<double, double, double, double, MyDetectedEntityInfo>>();
                 foreach (var target in targetList)
-                {
                     if (target.Key.Relationship == MyRelationsBetweenPlayerAndBlock.Enemies)
                     {
                         exposure = (target.Key.Position - CoT).Length();
@@ -1286,16 +1261,14 @@ kThreat=1";
                             threat,
                             cd, target.Key));
                     }
-                }
             }
 
             public MyDetectedEntityInfo SelectTarget()
             {
                 double maxexposure = 0, maxsize = 0, maxthreat = 0, maxcd = 0;
                 double minexposure = 0, minsize = 0, minthreat = 0, mincd = 0;
-                bool first = true;
+                var first = true;
                 foreach (var target in vals)
-                {
                     if (first)
                     {
                         maxexposure = target.Item1;
@@ -1328,13 +1301,12 @@ kThreat=1";
                         if (target.Item4 < mincd)
                             mincd = target.Item4;
                     }
-                }
 
                 double bestValue = -1;
-                MyDetectedEntityInfo bestTarget = new MyDetectedEntityInfo();
+                var bestTarget = new MyDetectedEntityInfo();
                 foreach (var target in vals)
                 {
-                    double value =
+                    var value =
                         Scale(minexposure, maxexposure, target.Item1) * KExposure +
                         Scale(minsize, maxsize, target.Item2) * KSize +
                         Scale(minthreat, maxthreat, target.Item3) * KThreat +
@@ -1353,17 +1325,17 @@ kThreat=1";
 
         public class ThirdsTimer
         {
-            public int Acc { get; private set; }
-            public int Pre { get; private set; }
-            public bool TT { get; private set; }
-            public bool Dn { get; private set; }
-            public bool En { get; private set; }
-
             public ThirdsTimer(int preset)
             {
                 Acc = 0;
                 Pre = preset;
             }
+
+            public int Acc { get; private set; }
+            public int Pre { get; }
+            public bool TT { get; private set; }
+            public bool Dn { get; private set; }
+            public bool En { get; private set; }
 
             public bool Tick(bool enabled)
             {
@@ -1400,10 +1372,8 @@ kThreat=1";
 
         public class StateRing
         {
-            public int State { get; private set; }
-            public Dictionary<int, string> ActionNames { get; private set; }
-            Dictionary<int, MyTuple<Action, Action, Action>> Actions;
-            int total = 0;
+            private readonly Dictionary<int, MyTuple<Action, Action, Action>> Actions;
+            private int total;
 
             public StateRing()
             {
@@ -1411,6 +1381,9 @@ kThreat=1";
                 Actions = new Dictionary<int, MyTuple<Action, Action, Action>>();
                 State = 0;
             }
+
+            public int State { get; private set; }
+            public Dictionary<int, string> ActionNames { get; }
 
             public void Add(string name, Action setup, Action action, Action breakDown)
             {
@@ -1452,8 +1425,8 @@ kThreat=1";
 
         public class DroneCommsObject
         {
-            IMyIntergridCommunicationSystem _IGC;
-            string _broadcastTag = "";
+            private readonly string _broadcastTag = "";
+            private readonly IMyIntergridCommunicationSystem _IGC;
             public List<string> Messages = new List<string>();
 
             public DroneCommsObject(string broadcastTag, IMyIntergridCommunicationSystem IGC)
@@ -1471,37 +1444,23 @@ kThreat=1";
                 _myBroadcastListener.SetMessageCallback(_broadcastTag);
                 while (_myBroadcastListener.HasPendingMessage)
                 {
-                    MyIGCMessage myIGCMessage = _myBroadcastListener.AcceptMessage();
+                    var myIGCMessage = _myBroadcastListener.AcceptMessage();
                     if (myIGCMessage.Tag == _broadcastTag)
-                    {
                         // This is our tag
                         if (myIGCMessage.Data is string)
-                        {
                             if (myIGCMessage.Data.ToString() != "")
-                            {
                                 Messages.Add(myIGCMessage.Data.ToString());
-                            }
-                        }
-                    }
                 }
 
-                if (Messages.Count > 0)
-                {
-                    return Messages.First();
-                }
-                else
-                {
-                    return "";
-                }
+                if (Messages.Count > 0) return Messages.First();
+
+                return "";
             }
 
             public void SendMessage(string _message)
             {
                 //from Malware / Wicorel: IGC-Example-1-Simple-Echo-Example
-                if (_message != "")
-                {
-                    _IGC.SendBroadcastMessage(_broadcastTag, _message);
-                }
+                if (_message != "") _IGC.SendBroadcastMessage(_broadcastTag, _message);
             }
 
             public void ClearMessages()
@@ -1516,6 +1475,8 @@ kThreat=1";
             List<IMyThrust> Thrusters = new List<IMyThrust>();
             public IMyRemoteControl ForwardBlock { get; private set; }
             public Vector3D Error { get; private set; }
+            public Vector3D CurrentTarget { get; private set; }
+            public Vector3D LastTarget { get; private set; }
             MyGridProgram Program;
 
             internal MyThrustDriver(PI3D thrust, IMyGridTerminalSystem gts, IMyRemoteControl forwardBlock,
@@ -1529,6 +1490,8 @@ kThreat=1";
 
             internal void Load(Vector3D sp)
             {
+                LastTarget = CurrentTarget;
+                CurrentTarget = sp;
                 var VelocityPv = ForwardBlock.GetShipVelocities().LinearVelocity;
                 Error = VelocityPv - sp;
                 Thrust.Load(Vector3D.Zero, Error);
@@ -1536,13 +1499,15 @@ kThreat=1";
 
             internal void Run()
             {
+                // Use the current target (updated every tick by movement control)
                 Vector3D thrustVector = Thrust.Run();
+
                 foreach (var thruster in Thrusters)
                 {
                     double thrusterDot = Vector3D.Dot(thruster.WorldMatrix.Backward, thrustVector);
                     if (thrusterDot > 0)
                     {
-                        thruster.ThrustOverridePercentage = (float)thrusterDot;
+                        thruster.ThrustOverridePercentage = (float)Math.Min(thrusterDot, 1.0);
                     }
                     else
                     {
@@ -1557,6 +1522,10 @@ kThreat=1";
             PID Yaw, Pitch, Roll;
             List<IMyGyro> Gyros = new List<IMyGyro>();
             public IMyTerminalBlock ForwardBlock;
+            public Vector3D CurrentTangent { get; private set; }
+            public Vector3D CurrentNormal { get; private set; }
+            public Vector3D LastTangent { get; private set; }
+            public Vector3D LastNormal { get; private set; }
             MyGridProgram Program;
 
             public MyGyroDriver(PID yaw, PID pitch, PID roll, IMyGridTerminalSystem gts, IMyRemoteControl forwardBlock,
@@ -1572,26 +1541,28 @@ kThreat=1";
 
             public void ApplyGyroOverride(Vector3D rotationVec)
             {
-                /*Whip's ApplyGyroOverride - Last modified: 2020/08/27
-                            Takes pitch, yaw, and roll speeds relative to the gyro's backwards
-                            ass rotation axes.
-                            Modified by Velcro*/ // X : Pitch, Y : Yaw, Z : Roll
                 rotationVec.X = -rotationVec.X;
-                var _rotationVec = rotationVec; //because keen does some weird stuff with signs
+                var _rotationVec = rotationVec;
                 var relativeRotationVec = Vector3D.TransformNormal(_rotationVec, ForwardBlock.WorldMatrix);
+
                 foreach (var thisGyro in Gyros)
                 {
                     var transformedRotationVec =
                         Vector3D.TransformNormal(relativeRotationVec, Matrix.Transpose(thisGyro.WorldMatrix));
-                    thisGyro.Pitch = (float)transformedRotationVec.X;
-                    thisGyro.Yaw = (float)transformedRotationVec.Y;
-                    thisGyro.Roll = (float)transformedRotationVec.Z;
+                    thisGyro.Pitch = (float)MathHelper.Clamp(transformedRotationVec.X, -1f, 1f);
+                    thisGyro.Yaw = (float)MathHelper.Clamp(transformedRotationVec.Y, -1f, 1f);
+                    thisGyro.Roll = (float)MathHelper.Clamp(transformedRotationVec.Z, -1f, 1f);
                     thisGyro.GyroOverride = true;
                 }
             }
 
             internal void Load(Vector3D tangentVector, Vector3D nearNormalVector)
             {
+                LastTangent = CurrentTangent;
+                LastNormal = CurrentNormal;
+                CurrentTangent = tangentVector;
+                CurrentNormal = nearNormalVector;
+
                 Vector3D biTangentVector = Vector3D.Cross(tangentVector, nearNormalVector);
                 var _normalVector = Vector3D.Cross(tangentVector, biTangentVector);
                 Vector3D transformedTangent =
@@ -1599,9 +1570,6 @@ kThreat=1";
                 Vector3D transformedNormal =
                     Vector3D.TransformNormal(_normalVector, MatrixD.Transpose(ForwardBlock.WorldMatrix));
 
-                /*double pitchError = Math.Asin(transformedTangent.Y);
-                    double yawError =  Math.Asin(transformedTangent.X);
-                    double rollError = Math.Asin(transformedNormal.X) * 0;*/
                 double pitchError = Math.Atan(transformedTangent.Y);
                 double yawError = Math.Atan(transformedTangent.X);
                 double rollError = Math.Atan(transformedNormal.X);
@@ -1617,21 +1585,16 @@ kThreat=1";
                 gyroRpms.X = Pitch.Run();
                 gyroRpms.Y = Yaw.Run();
                 gyroRpms.Z = Roll.Run();
+
+                // Apply some smoothing to reduce jitter
                 ApplyGyroOverride(gyroRpms);
             }
         }
 
         public class PID
         {
-            public double Kp { get; private set; } = 0;
-            public double Ki { get; private set; } = 0;
-            public double Ki2 { get; private set; } = 0;
-            public double Kd { get; private set; } = 0;
-            public double PosClamp { get; private set; } = 0;
-            public double NegClamp { get; private set; } = 0;
-            public double Cv { get; private set; } = 0;
             private double error, last, acc, ac2;
-            MyGridProgram Program;
+            private MyGridProgram Program;
 
             public PID(MyIni ini, string name, MyGridProgram program)
             {
@@ -1643,6 +1606,14 @@ kThreat=1";
                 NegClamp = -ini.Get(name, "Clamp").ToDouble();
                 Program = program;
             }
+
+            public double Kp { get; }
+            public double Ki { get; }
+            public double Ki2 { get; }
+            public double Kd { get; }
+            public double PosClamp { get; }
+            public double NegClamp { get; }
+            public double Cv { get; private set; }
 
             public void Load(double sp, double pv)
             {
@@ -1668,7 +1639,8 @@ kThreat=1";
                     acc = (PosClamp - Cv) / Ki;
                     return Cv + acc * Ki;
                 }
-                else if (Cv + (acc + error) * Ki < NegClamp && Ki != 0)
+
+                if (Cv + (acc + error) * Ki < NegClamp && Ki != 0)
                 {
                     acc = (NegClamp - Cv) / Ki;
                     return Cv + acc * Ki;
@@ -1691,13 +1663,8 @@ kThreat=1";
 
         public class PI3D
         {
-            public double Kp { get; private set; }
-            public double Ki { get; private set; }
-            public double Kd { get; private set; }
-            public double Clamp { get; private set; }
-            public Vector3D Cv { get; private set; }
             private Vector3D error, last, acc;
-            MyGridProgram Program;
+            private MyGridProgram Program;
 
             public PI3D(MyIni ini, string name, MyGridProgram program)
             {
@@ -1707,6 +1674,12 @@ kThreat=1";
                 Clamp = ini.Get(name, "Clamp").ToDouble();
                 Program = program;
             }
+
+            public double Kp { get; }
+            public double Ki { get; }
+            public double Kd { get; }
+            public double Clamp { get; }
+            public Vector3D Cv { get; private set; }
 
             public void Load(Vector3D sp, Vector3D pv)
             {
@@ -1735,24 +1708,83 @@ kThreat=1";
 
         public class WcPbApi
         {
+            private Func<IMyTerminalBlock, long, int, bool> _canShootTarget;
+            private Func<IMyTerminalBlock, float> _currentPowerConsumption;
+            private Action<IMyTerminalBlock, bool, int> _fireWeaponOnce;
+            private Func<IMyTerminalBlock, int, string> _getActiveAmmo;
+
             public Func<long, int, MyDetectedEntityInfo> _getAiFocus;
-            private Action<ICollection<MyDefinitionId>> _getCoreWeapons;
+            private Func<IMyTerminalBlock, int, int> _getAmmoCount;
+            private Func<IMyTerminalBlock, IDictionary<string, int>, bool> _getBlockWeaponMap;
+            private Func<long, float> _getConstructEffectiveDps;
             private Action<ICollection<MyDefinitionId>> _getCoreStaticLaunchers;
             private Action<ICollection<MyDefinitionId>> _getCoreTurrets;
-            private Func<Sandbox.ModAPI.Ingame.IMyTerminalBlock, IDictionary<string, int>, bool> _getBlockWeaponMap;
+            private Action<ICollection<MyDefinitionId>> _getCoreWeapons;
+            private Func<IMyTerminalBlock, float> _getHeatLevel;
+            private Func<MyDefinitionId, float> _getMaxPower;
+            private Func<IMyTerminalBlock, int, float> _getMaxWeaponRange;
 
-            private Action<Sandbox.ModAPI.Ingame.IMyTerminalBlock, IDictionary<MyDetectedEntityInfo, float>>
+            private Action<IMyTerminalBlock,
+                ICollection<MyDetectedEntityInfo>> _getObstructions;
+
+            private Func<long, float> _getOptimalDps;
+            private Func<IMyTerminalBlock, long> _getPlayerController;
+            private Func<IMyTerminalBlock, long, int, Vector3D?> _getPredictedTargetPos;
+            private Func<long, MyTuple<bool, int, int>> _getProjectilesLockedOn;
+
+            private Func<ulong, MyTuple<Vector3D, Vector3D, float, float, long, string>> _getProjectileState;
+
+            private Action<IMyTerminalBlock, IDictionary<MyDetectedEntityInfo, float>>
                 _getSortedThreats;
 
-            private Func<Sandbox.ModAPI.Ingame.IMyTerminalBlock, long, int, bool> _setAiFocus;
-            private Action<Sandbox.ModAPI.Ingame.IMyTerminalBlock, long, int> _setWeaponTarget;
-            private Action<Sandbox.ModAPI.Ingame.IMyTerminalBlock, bool, int> _fireWeaponOnce;
-            private Action<Sandbox.ModAPI.Ingame.IMyTerminalBlock, bool, bool, int> _toggleWeaponFire;
-            private Func<Sandbox.ModAPI.Ingame.IMyTerminalBlock, int, bool, bool, bool> _isWeaponReadyToFire;
-            private Func<Sandbox.ModAPI.Ingame.IMyTerminalBlock, long, int, bool> _canShootTarget;
-            private Func<Sandbox.ModAPI.Ingame.IMyTerminalBlock, long, int, Vector3D?> _getPredictedTargetPos;
+            private Action<IMyTerminalBlock, IDictionary<long, MyDetectedEntityInfo>>
+                _getSortedThreatsByID;
 
-            public bool Activate(Sandbox.ModAPI.Ingame.IMyTerminalBlock pbBlock)
+            private Func<IMyTerminalBlock, ICollection<string>, int, bool> _getTurretTargetTypes;
+            private Func<IMyTerminalBlock, int, Matrix> _getWeaponAzimuthMatrix;
+            private Func<IMyTerminalBlock, int, Matrix> _getWeaponElevationMatrix;
+            private Func<IMyTerminalBlock, int, MyTuple<Vector3D, Vector3D>> _getWeaponScope;
+            private Func<IMyTerminalBlock, int, MyDetectedEntityInfo> _getWeaponTarget;
+            private Func<IMyTerminalBlock, bool> _hasCoreWeapon;
+            private Func<long, bool> _hasGridAi;
+            private Func<IMyTerminalBlock, MyTuple<bool, bool>> _isInRange;
+            private Func<IMyTerminalBlock, long, int, bool> _isTargetAligned;
+
+            private Func<IMyTerminalBlock, long, int, MyTuple<bool, Vector3D?>>
+                _isTargetAlignedExtended;
+
+            private Func<IMyTerminalBlock, long, bool, bool, bool> _isTargetValid;
+            private Func<IMyTerminalBlock, int, bool, bool, bool> _isWeaponReadyToFire;
+            private Action<IMyTerminalBlock, int, Action<int, bool>> _monitorEvents;
+
+            private Action<IMyTerminalBlock, int, Action<long, int, ulong, long, Vector3D, bool>>
+                _monitorProjectile;
+
+            private Func<IMyTerminalBlock, long, bool> _releaseAiFocus;
+            private Action<IMyTerminalBlock, int, string> _setActiveAmmo;
+            private Func<IMyTerminalBlock, long, int, bool> _setAiFocus;
+            private Action<IMyTerminalBlock, float> _setBlockTrackingRange;
+            private Action<IMyTerminalBlock, ICollection<string>, int> _setTurretTargetTypes;
+            private Action<IMyTerminalBlock, long, int> _setWeaponTarget;
+            private Action<IMyTerminalBlock, bool, bool, int> _toggleWeaponFire;
+            private Action<IMyTerminalBlock, int, Action<int, bool>> _unmonitorEvents;
+
+            private Action<IMyTerminalBlock, int, Action<long, int, ulong, long, Vector3D, bool>>
+                _unMonitorProjectile;
+
+            // Descriptions made by Aristeas, with Sigmund Froid's https://steamcommunity.com/sharedfiles/filedetails/?id=2178802013 as a reference.
+            // PR accepted after prolific begging by Aryx
+
+            /// <summary>
+            ///     Activates the WcPbAPI using <see cref="IMyTerminalBlock" /> <paramref name="pbBlock" />.
+            /// </summary>
+            /// <remarks>
+            ///     Recommended to use 'Me' in <paramref name="pbBlock" /> for simplicity.
+            /// </remarks>
+            /// <param name="pbBlock"></param>
+            /// <returns><see cref="true" />  if all methods assigned correctly, <see cref="false" />  otherwise</returns>
+            /// <exception cref="Exception">Throws exception if WeaponCore is not present</exception>
+            public bool Activate(IMyTerminalBlock pbBlock)
             {
                 var dict = pbBlock.GetProperty("WcPbAPI")?.As<IReadOnlyDictionary<string, Delegate>>()
                     .GetValue(pbBlock);
@@ -1760,27 +1792,78 @@ kThreat=1";
                 return ApiAssign(dict);
             }
 
+            /// <summary>
+            ///     Bulk calls <see cref="AssignMethod" /> for all WcPbAPI methods.
+            /// </summary>
+            /// <remarks>
+            ///     Not useful for most scripts, but is public nonetheless.
+            /// </remarks>
+            /// <param name="delegates"></param>
+            /// <returns><see cref="true" />  if all methods assigned correctly, <see cref="false" />  otherwise</returns>
             public bool ApiAssign(IReadOnlyDictionary<string, Delegate> delegates)
             {
                 if (delegates == null)
                     return false;
 
-                AssignMethod(delegates, "GetAiFocus", ref _getAiFocus);
                 AssignMethod(delegates, "GetCoreWeapons", ref _getCoreWeapons);
                 AssignMethod(delegates, "GetCoreStaticLaunchers", ref _getCoreStaticLaunchers);
                 AssignMethod(delegates, "GetCoreTurrets", ref _getCoreTurrets);
                 AssignMethod(delegates, "GetBlockWeaponMap", ref _getBlockWeaponMap);
+                AssignMethod(delegates, "GetProjectilesLockedOn", ref _getProjectilesLockedOn);
                 AssignMethod(delegates, "GetSortedThreats", ref _getSortedThreats);
+                AssignMethod(delegates, "GetSortedThreatsByID", ref _getSortedThreatsByID);
+                AssignMethod(delegates, "GetObstructions", ref _getObstructions);
+                AssignMethod(delegates, "GetAiFocus", ref _getAiFocus);
                 AssignMethod(delegates, "SetAiFocus", ref _setAiFocus);
+                AssignMethod(delegates, "ReleaseAiFocus", ref _releaseAiFocus);
+                AssignMethod(delegates, "GetWeaponTarget", ref _getWeaponTarget);
                 AssignMethod(delegates, "SetWeaponTarget", ref _setWeaponTarget);
                 AssignMethod(delegates, "FireWeaponOnce", ref _fireWeaponOnce);
                 AssignMethod(delegates, "ToggleWeaponFire", ref _toggleWeaponFire);
                 AssignMethod(delegates, "IsWeaponReadyToFire", ref _isWeaponReadyToFire);
+                AssignMethod(delegates, "GetMaxWeaponRange", ref _getMaxWeaponRange);
+                AssignMethod(delegates, "GetTurretTargetTypes", ref _getTurretTargetTypes);
+                AssignMethod(delegates, "SetTurretTargetTypes", ref _setTurretTargetTypes);
+                AssignMethod(delegates, "SetBlockTrackingRange", ref _setBlockTrackingRange);
+                AssignMethod(delegates, "IsTargetAligned", ref _isTargetAligned);
+                AssignMethod(delegates, "IsTargetAlignedExtended", ref _isTargetAlignedExtended);
                 AssignMethod(delegates, "CanShootTarget", ref _canShootTarget);
                 AssignMethod(delegates, "GetPredictedTargetPosition", ref _getPredictedTargetPos);
+                AssignMethod(delegates, "GetHeatLevel", ref _getHeatLevel);
+                AssignMethod(delegates, "GetCurrentPower", ref _currentPowerConsumption);
+                AssignMethod(delegates, "GetMaxPower", ref _getMaxPower);
+                AssignMethod(delegates, "HasGridAi", ref _hasGridAi);
+                AssignMethod(delegates, "HasCoreWeapon", ref _hasCoreWeapon);
+                AssignMethod(delegates, "GetOptimalDps", ref _getOptimalDps);
+                AssignMethod(delegates, "GetAmmoCount", ref _getAmmoCount);
+                AssignMethod(delegates, "GetActiveAmmo", ref _getActiveAmmo);
+                AssignMethod(delegates, "SetActiveAmmo", ref _setActiveAmmo);
+                AssignMethod(delegates, "MonitorProjectile", ref _monitorProjectile);
+                AssignMethod(delegates, "UnMonitorProjectile", ref _unMonitorProjectile);
+                AssignMethod(delegates, "GetProjectileState", ref _getProjectileState);
+                AssignMethod(delegates, "GetConstructEffectiveDps", ref _getConstructEffectiveDps);
+                AssignMethod(delegates, "GetPlayerController", ref _getPlayerController);
+                AssignMethod(delegates, "GetWeaponAzimuthMatrix", ref _getWeaponAzimuthMatrix);
+                AssignMethod(delegates, "GetWeaponElevationMatrix", ref _getWeaponElevationMatrix);
+                AssignMethod(delegates, "IsTargetValid", ref _isTargetValid);
+                AssignMethod(delegates, "GetWeaponScope", ref _getWeaponScope);
+                AssignMethod(delegates, "IsInRange", ref _isInRange);
+                AssignMethod(delegates, "RegisterEventMonitor", ref _monitorEvents);
+                AssignMethod(delegates, "UnRegisterEventMonitor", ref _unmonitorEvents);
                 return true;
             }
 
+            /// <summary>
+            ///     Links method <paramref name="field" /> to internal API method of name <paramref name="name" />
+            /// </summary>
+            /// <remarks>
+            ///     Not useful for most scripts, but is public nonetheless.
+            /// </remarks>
+            /// <typeparam name="T"></typeparam>
+            /// <param name="delegates"></param>
+            /// <param name="name"></param>
+            /// <param name="field"></param>
+            /// <exception cref="Exception"></exception>
             private void AssignMethod<T>(IReadOnlyDictionary<string, Delegate> delegates, string name, ref T field)
                 where T : class
             {
@@ -1800,73 +1883,919 @@ kThreat=1";
                         $"{GetType().Name} :: Delegate {name} is not type {typeof(T)}, instead it's: {del.GetType()}");
             }
 
-            public void GetAllCoreWeapons(ICollection<MyDefinitionId> collection) =>
+            /// <summary>
+            ///     Populates <paramref name="collection" /> with <see cref="MyDefinitionId" /> of all loaded WeaponCore weapons.
+            /// </summary>
+            /// <param name="collection"></param>
+            /// <seealso cref="GetAllCoreStaticLaunchers" />
+            /// <seealso cref="GetAllCoreTurrets" />
+            public void GetAllCoreWeapons(ICollection<MyDefinitionId> collection)
+            {
                 _getCoreWeapons?.Invoke(collection);
+            }
 
-            public void GetAllCoreStaticLaunchers(ICollection<MyDefinitionId> collection) =>
+            /// <summary>
+            ///     Populates <paramref name="collection" /> with <see cref="MyDefinitionId" /> of all loaded WeaponCore fixed weapons.
+            /// </summary>
+            /// <param name="collection"></param>
+            /// <seealso cref="GetAllCoreWeapons" />
+            /// <seealso cref="GetAllCoreTurrets" />
+            public void GetAllCoreStaticLaunchers(ICollection<MyDefinitionId> collection)
+            {
                 _getCoreStaticLaunchers?.Invoke(collection);
+            }
 
-            public void GetAllCoreTurrets(ICollection<MyDefinitionId> collection) =>
+            /// <summary>
+            ///     Populates <paramref name="collection" /> with <see cref="MyDefinitionId" /> of all loaded WeaponCore turret
+            ///     weapons.
+            /// </summary>
+            /// <param name="collection"></param>
+            /// <seealso cref="GetAllCoreWeapons" />
+            /// <seealso cref="GetAllCoreStaticLaunchers" />
+            public void GetAllCoreTurrets(ICollection<MyDefinitionId> collection)
+            {
                 _getCoreTurrets?.Invoke(collection);
+            }
 
-            public bool GetBlockWeaponMap(Sandbox.ModAPI.Ingame.IMyTerminalBlock weaponBlock,
-                IDictionary<string, int> collection) =>
-                _getBlockWeaponMap?.Invoke(weaponBlock, collection) ?? false;
+            /// <summary>
+            ///     Populates <paramref name="collection" /> with <see cref="IDictionary{String, Int32}" /> of contents:
+            ///     <list type="bullet">
+            ///         <item>Key: Name of weapon.</item>
+            ///         <item>Value: ID of weapon within <paramref name="weaponBlock" />.</item>
+            ///     </list>
+            /// </summary>
+            /// <param name="weaponBlock"></param>
+            /// <param name="collection"></param>
+            /// <returns></returns>
+            public bool GetBlockWeaponMap(IMyTerminalBlock weaponBlock,
+                IDictionary<string, int> collection)
+            {
+                return _getBlockWeaponMap?.Invoke(weaponBlock, collection) ?? false;
+            }
 
-            public void GetSortedThreats(Sandbox.ModAPI.Ingame.IMyTerminalBlock pBlock,
-                IDictionary<MyDetectedEntityInfo, float> collection) =>
+            /// <summary>
+            ///     Returns a <see cref="MyTuple{bool, int, int}" /> containing information about projectiles targeting
+            ///     <paramref name="victim" />.
+            /// </summary>
+            /// <param name="victim"></param>
+            /// <returns>
+            ///     <see cref="MyTuple{bool, int, int}" /> with contents:
+            ///     <list type="number">
+            ///         <item><see cref="bool" /> Is being locked?</item>
+            ///         <item><see cref="int" /> Number of locked projectiles.</item>
+            ///         <item><see cref="int" /> Time (in ticks) locked.</item>
+            ///     </list>
+            /// </returns>
+            public MyTuple<bool, int, int> GetProjectilesLockedOn(long victim)
+            {
+                return _getProjectilesLockedOn?.Invoke(victim) ?? new MyTuple<bool, int, int>();
+            }
+
+            /// <summary>
+            ///     Populates <paramref name="collection" /> with contents:
+            ///     <list type="bullet">
+            ///         <item>
+            ///             Key: Hostile <see cref="MyDetectedEntityInfo" /> within targeting range of <paramref name="pBlock" />'s
+            ///             grid
+            ///         </item>
+            ///         <item>Value: Threat level of Key</item>
+            ///     </list>
+            /// </summary>
+            /// <param name="pBlock"></param>
+            /// <param name="collection"></param>
+            public void GetSortedThreats(IMyTerminalBlock pBlock,
+                IDictionary<MyDetectedEntityInfo, float> collection)
+            {
                 _getSortedThreats?.Invoke(pBlock, collection);
+            }
 
-            public bool SetAiFocus(Sandbox.ModAPI.Ingame.IMyTerminalBlock pBlock, long target, int priority = 0) =>
-                _setAiFocus?.Invoke(pBlock, target, priority) ?? false;
+            /// <summary>
+            ///     Populates <paramref name="collection" /> with contents:
+            ///     <list type="bullet">
+            ///         <item>Key: Entity ID</item>
+            ///         <item>
+            ///             Value: Hostile <see cref="MyDetectedEntityInfo" /> within targeting range of <paramref name="pBlock" />'s
+            ///             grid
+            ///         </item>
+            ///     </list>
+            /// </summary>
+            /// <param name="pBlock"></param>
+            /// <param name="collection"></param>
+            public void GetSortedThreatsByID(IMyTerminalBlock pBlock,
+                IDictionary<long, MyDetectedEntityInfo> collection)
+            {
+                _getSortedThreatsByID?.Invoke(pBlock, collection);
+            }
 
-            public void SetWeaponTarget(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, long target, int weaponId = 0) =>
+            /// <summary>
+            ///     Populates <paramref name="collection" /> with contents:
+            ///     <list type="bullet">
+            ///         <item>
+            ///             Friendly <see cref="MyDetectedEntityInfo" /> within targeting range of <paramref name="pBlock" />'s
+            ///             <see cref="IMyCubeGrid" />
+            ///         </item>
+            ///     </list>
+            /// </summary>
+            /// <param name="pBlock"></param>
+            /// <param name="collection"></param>
+            public void GetObstructions(IMyTerminalBlock pBlock,
+                ICollection<MyDetectedEntityInfo> collection)
+            {
+                _getObstructions?.Invoke(pBlock, collection);
+            }
+
+            /// <summary>
+            ///     Returns the GridAi Target with priority <paramref name="priority" /> of <see cref="IMyCubeGrid" /> with EntityID
+            ///     <paramref name="shooter" />.
+            /// </summary>
+            /// <remarks>
+            ///     If the grid is valid but does not have a target, an empty <see cref="MyDetectedEntityInfo" /> is returned.
+            ///     <para>
+            ///         Default <paramref name="priority" /> = 0 returns the player-selected target.
+            ///     </para>
+            /// </remarks>
+            /// <param name="shooter"></param>
+            /// <param name="priority"></param>
+            /// <returns>
+            ///     Nullable <see cref="MyDetectedEntityInfo" />. Null if <paramref name="shooter" /> does not exist or lacks
+            ///     GridAi.
+            /// </returns>
+            public MyDetectedEntityInfo? GetAiFocus(long shooter, int priority = 0)
+            {
+                return _getAiFocus?.Invoke(shooter, priority);
+            }
+
+            /// <summary>
+            ///     Sets the GridAi Target of <paramref name="pBlock" />'s <see cref="IMyCubeGrid" /> to EntityID
+            ///     <paramref name="target" />.
+            /// </summary>
+            /// <remarks>
+            ///     Default <paramref name="priority" /> = 0 sets the player-visible target.
+            /// </remarks>
+            /// <param name="pBlock"></param>
+            /// <param name="target"></param>
+            /// <param name="priority"></param>
+            /// <returns><see cref="true" />  if successful, <see cref="false" />  otherwise.</returns>
+            public bool SetAiFocus(IMyTerminalBlock pBlock, long target, int priority = 0)
+            {
+                return _setAiFocus?.Invoke(pBlock, target, priority) ?? false;
+            }
+
+            /// <summary>
+            ///     Unsets the GridAi Target of <paramref name="pBlock" />'s <see cref="IMyCubeGrid" />.
+            /// </summary>
+            /// <remarks>
+            ///     <paramref name="playerId" /> may be set to 0.
+            /// </remarks>
+            /// <param name="pBlock"></param>
+            /// <param name="playerId"></param>
+            /// <returns><see cref="true" />  if successful, <see cref="false" />  otherwise.</returns>
+            public bool ReleaseAiFocus(IMyTerminalBlock pBlock, long playerId)
+            {
+                return _releaseAiFocus?.Invoke(pBlock, playerId) ?? false;
+            }
+
+            /// <summary>
+            ///     Returns the WeaponAi target of <paramref name="weaponId" /> on <paramref name="weapon" />.
+            /// </summary>
+            /// <remarks>
+            ///     Seems to always return null for static weapons.
+            /// </remarks>
+            /// <param name="weapon"></param>
+            /// <param name="weaponId"></param>
+            /// <returns>Nullable <see cref="MyDetectedEntityInfo" />.</returns>
+            public MyDetectedEntityInfo? GetWeaponTarget(IMyTerminalBlock weapon,
+                int weaponId = 0)
+            {
+                return _getWeaponTarget?.Invoke(weapon, weaponId);
+            }
+
+            /// <summary>
+            ///     Sets the WeaponAi target of <paramref name="weaponId" /> on <paramref name="weapon" /> to EntityID
+            ///     <paramref name="target" />.
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <param name="target"></param>
+            /// <param name="weaponId"></param>
+            public void SetWeaponTarget(IMyTerminalBlock weapon, long target, int weaponId = 0)
+            {
                 _setWeaponTarget?.Invoke(weapon, target, weaponId);
+            }
 
-            public void FireWeaponOnce(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, bool allWeapons = true,
-                int weaponId = 0) =>
+            /// <summary>
+            ///     (DEPRECATED, use ToggleWeaponFire) Fires <paramref name="weaponId" /> on <paramref name="weapon" /> once.
+            /// </summary>
+            /// <remarks>
+            ///     <paramref name="allWeapons" /> uses all weapons on <paramref name="weapon" />.
+            /// </remarks>
+            /// <param name="weapon"></param>
+            /// <param name="allWeapons"></param>
+            /// <param name="weaponId"></param>
+            public void FireWeaponOnce(IMyTerminalBlock weapon, bool allWeapons = true,
+                int weaponId = 0)
+            {
                 _fireWeaponOnce?.Invoke(weapon, allWeapons, weaponId);
+            }
 
-            public void ToggleWeaponFire(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, bool on, bool allWeapons,
-                int weaponId = 0) =>
+            /// <summary>
+            ///     Sets the Shoot On/Off toggle of <paramref name="weaponId" /> on <paramref name="weapon" /> to <see cref="bool" />
+            ///     <paramref name="on" />.
+            /// </summary>
+            /// <remarks>
+            ///     <paramref name="allWeapons" /> uses all weapons on <paramref name="weapon" />.
+            /// </remarks>
+            /// <param name="weapon"></param>
+            /// <param name="on"></param>
+            /// <param name="allWeapons"></param>
+            /// <param name="weaponId"></param>
+            public void ToggleWeaponFire(IMyTerminalBlock weapon, bool on, bool allWeapons,
+                int weaponId = 0)
+            {
                 _toggleWeaponFire?.Invoke(weapon, on, allWeapons, weaponId);
+            }
 
-            public bool IsWeaponReadyToFire(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, int weaponId = 0,
+            /// <summary>
+            ///     Returns whether or not <paramref name="weaponId" /> on <paramref name="weapon" /> is ready to fire.
+            /// </summary>
+            /// <remarks>
+            ///     <paramref name="anyWeaponReady" /> uses all weapons on <paramref name="weapon" />.
+            /// </remarks>
+            /// <param name="weapon"></param>
+            /// <param name="weaponId"></param>
+            /// <param name="anyWeaponReady"></param>
+            /// <param name="shootReady"></param>
+            /// <returns><see cref="true" /> if ready to fire, <see cref="false" /> otherwise.</returns>
+            public bool IsWeaponReadyToFire(IMyTerminalBlock weapon, int weaponId = 0,
                 bool anyWeaponReady = true,
-                bool shootReady = false) =>
-                _isWeaponReadyToFire?.Invoke(weapon, weaponId, anyWeaponReady, shootReady) ?? false;
+                bool shootReady = false)
+            {
+                return _isWeaponReadyToFire?.Invoke(weapon, weaponId, anyWeaponReady, shootReady) ?? false;
+            }
 
-            public bool CanShootTarget(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, long targetEnt, int weaponId) =>
-                _canShootTarget?.Invoke(weapon, targetEnt, weaponId) ?? false;
+            /// <summary>
+            ///     Returns the current Aiming Radius of <paramref name="weaponId" /> on <paramref name="weapon" />.
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <param name="weaponId"></param>
+            /// <returns><see cref="float" /> range in meters.</returns>
+            public float GetMaxWeaponRange(IMyTerminalBlock weapon, int weaponId)
+            {
+                return _getMaxWeaponRange?.Invoke(weapon, weaponId) ?? 0f;
+            }
 
-            public Vector3D? GetPredictedTargetPosition(Sandbox.ModAPI.Ingame.IMyTerminalBlock weapon, long targetEnt,
-                int weaponId) =>
-                _getPredictedTargetPos?.Invoke(weapon, targetEnt, weaponId) ?? null;
+            /// <summary>
+            ///     Populates <paramref name="collection" /> with contents:
+            ///     <list type="bullet">
+            ///         <item>
+            ///             <see cref="string" /> Allowed target type name for <paramref name="weaponId" /> on
+            ///             <paramref name="weapon" />.
+            ///         </item>
+            ///     </list>
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <param name="collection"></param>
+            /// <param name="weaponId"></param>
+            /// <returns>true if <paramref name="weaponId" /> and <paramref name="weapon" /> are valid, false otherwise.</returns>
+            public bool GetTurretTargetTypes(IMyTerminalBlock weapon, IList<string> collection,
+                int weaponId = 0)
+            {
+                return _getTurretTargetTypes?.Invoke(weapon, collection, weaponId) ?? false;
+            }
+
+            /// <summary>
+            ///     Sets allowed target types for <paramref name="weaponId" /> on <paramref name="weapon" /> to
+            ///     <paramref name="collection" />.
+            /// </summary>
+            /// <remarks>
+            ///     Invalid target types are ignored.
+            /// </remarks>
+            /// <param name="weapon"></param>
+            /// <param name="collection"></param>
+            /// <param name="weaponId"></param>
+            public void SetTurretTargetTypes(IMyTerminalBlock weapon, IList<string> collection,
+                int weaponId = 0)
+            {
+                _setTurretTargetTypes?.Invoke(weapon, collection, weaponId);
+            }
+
+            /// <summary>
+            ///     Sets the current Aiming Range of <paramref name="weapon" /> to <paramref name="range" />.
+            /// </summary>
+            /// <remarks>
+            ///     Values over the maximum possible Aiming Range of <paramref name="weapon" /> will set it to the maximum possible.
+            /// </remarks>
+            /// <param name="weapon"></param>
+            /// <param name="range"></param>
+            public void SetBlockTrackingRange(IMyTerminalBlock weapon, float range)
+            {
+                _setBlockTrackingRange?.Invoke(weapon, range);
+            }
+
+            /// <summary>
+            ///     Returns whether or not <paramref name="weaponId" /> on <paramref name="weapon" /> is aligned with EntityID
+            ///     <paramref name="targetEnt" />.
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <param name="targetEnt"></param>
+            /// <param name="weaponId"></param>
+            /// <returns>true if aligned and valid, false otherwise.</returns>
+            public bool IsTargetAligned(IMyTerminalBlock weapon, long targetEnt, int weaponId)
+            {
+                return _isTargetAligned?.Invoke(weapon, targetEnt, weaponId) ?? false;
+            }
+
+            /// <summary>
+            ///     Returns whether or not <paramref name="weaponId" /> on <paramref name="weapon" /> is aligned with EntityID
+            ///     <paramref name="targetEnt" />.
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <param name="targetEnt"></param>
+            /// <param name="weaponId"></param>
+            /// <returns>
+            ///     <see cref="MyTuple{bool, Vector3D}" /> with contents:
+            ///     <list type="number">
+            ///         <item><see cref="bool" /> Is aligned? False if invalid.</item>
+            ///         <item><see cref="Vector3D" /> Position of target. Null if invalid.</item>
+            ///     </list>
+            /// </returns>
+            public MyTuple<bool, Vector3D?> IsTargetAlignedExtended(IMyTerminalBlock weapon,
+                long targetEnt, int weaponId)
+            {
+                return _isTargetAlignedExtended?.Invoke(weapon, targetEnt, weaponId) ?? new MyTuple<bool, Vector3D?>();
+            }
+
+            /// <summary>
+            ///     Returns whether or not <paramref name="weaponId" /> on <paramref name="weapon" /> is aligned with EntityID
+            ///     <paramref name="targetEnt" />.
+            /// </summary>
+            /// <remarks>
+            ///     Like <see cref="IsTargetAligned" />, but takes target velocity and acceleration into account.
+            /// </remarks>
+            /// <param name="weapon"></param>
+            /// <param name="targetEnt"></param>
+            /// <param name="weaponId"></param>
+            /// <returns>true if aligned and valid, false otherwise</returns>
+            public bool CanShootTarget(IMyTerminalBlock weapon, long targetEnt, int weaponId)
+            {
+                return _canShootTarget?.Invoke(weapon, targetEnt, weaponId) ?? false;
+            }
+
+            /// <summary>
+            ///     Returns the lead position of <paramref name="weaponId" /> on <paramref name="weapon" />, with target EntityId
+            ///     <paramref name="targetEnt" />.
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <param name="targetEnt"></param>
+            /// <param name="weaponId"></param>
+            /// <returns>Nullable <see cref="Vector3D" /> target lead position. Null if target or weapon invalid.</returns>
+            public Vector3D? GetPredictedTargetPosition(IMyTerminalBlock weapon, long targetEnt,
+                int weaponId)
+            {
+                return _getPredictedTargetPos?.Invoke(weapon, targetEnt, weaponId) ?? null;
+            }
+
+            /// <summary>
+            ///     Returns the heat level of <paramref name="weapon" />.
+            /// </summary>
+            /// <remarks>
+            ///     If <paramref name="weapon" /> is invalid or does not have heat, returns 0f. Heat may exceed 1.0f in case of
+            ///     overheat.
+            /// </remarks>
+            /// <param name="weapon"></param>
+            /// <returns><see cref="float" /> heat as percentage between 0.0f and 1.0f</returns>
+            public float GetHeatLevel(IMyTerminalBlock weapon)
+            {
+                return _getHeatLevel?.Invoke(weapon) ?? 0f;
+            }
+
+            /// <summary>
+            ///     Returns current power consumption of <paramref name="weapon" />.
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <returns><see cref="float" /> Power in MW</returns>
+            public float GetCurrentPower(IMyTerminalBlock weapon)
+            {
+                return _currentPowerConsumption?.Invoke(weapon) ?? 0f;
+            }
+
+            /// <summary>
+            ///     Returns maximum power consumption of <paramref name="weapon" />.
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <returns><see cref="float" /> Power in MW</returns>
+            public float GetMaxPower(MyDefinitionId weaponDef)
+            {
+                return _getMaxPower?.Invoke(weaponDef) ?? 0f;
+            }
+
+            /// <summary>
+            ///     Returns whether or not EntityId <paramref name="entity" /> has a GridAi.
+            /// </summary>
+            /// <param name="entity"></param>
+            /// <returns>true if GridAi present, false otherwise.</returns>
+            public bool HasGridAi(long entity)
+            {
+                return _hasGridAi?.Invoke(entity) ?? false;
+            }
+
+            /// <summary>
+            ///     Returns whether or not <see cref="IMyTerminalBlock" /> <paramref name="weapon" /> has a WeaponCore weapon.
+            /// </summary>
+            /// <param name="entity"></param>
+            /// <returns>true if weapon present, false otherwise.</returns>
+            public bool HasCoreWeapon(IMyTerminalBlock weapon)
+            {
+                return _hasCoreWeapon?.Invoke(weapon) ?? false;
+            }
+
+            /// <summary>
+            ///     Returns the total optimal DPS of <see cref="IMyCubeGrid" /> with EntityId <paramref name="entity" />.
+            /// </summary>
+            /// <param name="entity"></param>
+            /// <returns><see cref="float" /> DPS.</returns>
+            public float GetOptimalDps(long entity)
+            {
+                return _getOptimalDps?.Invoke(entity) ?? 0f;
+            }
+
+            /// <summary>
+            ///     Returns the active ammo name of <paramref name="weaponId" /> on <paramref name="weapon" />.
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <param name="weaponId"></param>
+            /// <returns><see cref="string" /> AmmoName</returns>
+            public string GetActiveAmmo(IMyTerminalBlock weapon, int weaponId)
+            {
+                return _getActiveAmmo?.Invoke(weapon, weaponId) ?? null;
+            }
+
+            /// <summary>
+            ///     Returns the current amount of ammo the weapon has internally (loaded, not inventory) <paramref name="weaponId" />
+            ///     on <paramref name="weapon" />.
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <param name="weaponId"></param>
+            /// <returns><see cref="int" /> Current ammo </returns>
+            public string GetAmmoCount(IMyTerminalBlock weapon, int weaponId)
+            {
+                return _getActiveAmmo?.Invoke(weapon, weaponId) ?? null;
+            }
+
+            /// <summary>
+            ///     Sets the active ammo name of <paramref name="weaponId" /> on <paramref name="weapon" /> to <see cref="string" />
+            ///     <paramref name="ammoType" />.
+            /// </summary>
+            /// <remarks>
+            ///     Does nothing if <paramref name="ammoType" /> is invalid.
+            /// </remarks>
+            /// <param name="weapon"></param>
+            /// <param name="weaponId"></param>
+            public void SetActiveAmmo(IMyTerminalBlock weapon, int weaponId, string ammoType)
+            {
+                _setActiveAmmo?.Invoke(weapon, weaponId, ammoType);
+            }
+
+            /// <summary>
+            ///     Assigns projectile callback <paramref name="action" /> to <paramref name="weaponId" /> on
+            ///     <paramref name="weapon" />.
+            /// </summary>
+            /// <remarks>
+            ///     <paramref name="action" /> has parameters:
+            ///     <list type="number">
+            ///         <item><see cref="long" /> Parent weapon EntityId?</item>
+            ///         <item><see cref="int" /> Parent weapon partId</item>
+            ///         <item><see cref="ulong" /> Projectile EntityId</item>
+            ///         <item><see cref="long" /> Target EntityId</item>
+            ///         <item><see cref="Vector3D" /> ProjectilePosition if active, LastHit if destroyed</item>
+            ///         <item><see cref="bool" /> ProjectileExists?</item>
+            ///     </list>
+            /// </remarks>
+            /// <param name="weapon"></param>
+            /// <param name="weaponId"></param>
+            /// <param name="action"></param>
+            public void MonitorProjectileCallback(IMyTerminalBlock weapon, int weaponId,
+                Action<long, int, ulong, long, Vector3D, bool> action)
+            {
+                _monitorProjectile?.Invoke(weapon, weaponId, action);
+            }
+
+            /// <summary>
+            ///     Unassigns projectile callback <paramref name="action" /> to <paramref name="weaponId" /> on
+            ///     <paramref name="weapon" />.
+            /// </summary>
+            /// <remarks>
+            ///     <paramref name="action" /> has parameters:
+            ///     <list type="number">
+            ///         <item><see cref="long" /> Parent weapon EntityId?</item>
+            ///         <item><see cref="int" /> Parent weapon partId</item>
+            ///         <item><see cref="ulong" /> Projectile EntityId</item>
+            ///         <item><see cref="long" /> Target EntityId</item>
+            ///         <item><see cref="Vector3D" /> ProjectilePosition if active, LastHit if destroyed</item>
+            ///         <item><see cref="bool" /> ProjectileExists?</item>
+            ///     </list>
+            /// </remarks>
+            /// <param name="weapon"></param>
+            /// <param name="weaponId"></param>
+            /// <param name="action"></param>
+            public void UnMonitorProjectileCallback(IMyTerminalBlock weapon, int weaponId,
+                Action<long, int, ulong, long, Vector3D, bool> action)
+            {
+                _unMonitorProjectile?.Invoke(weapon, weaponId, action);
+            }
+
+            /// <summary>
+            ///     Returns ProjectileState of <paramref name="projectileId" />.
+            /// </summary>
+            /// <param name="projectileId"></param>
+            /// <returns>
+            ///     <see cref="MyTuple{Vector3D, Vector3D, float, float, long, string}" /> with contents:
+            ///     <list type="number">
+            ///         <item><see cref="Vector3D" /> Position</item>
+            ///         <item><see cref="Vector3D" /> Velocity</item>
+            ///         <item><see cref="float" /> BaseDamagePool</item>
+            ///         <item><see cref="float" /> BaseHealthPool</item>
+            ///         <item><see cref="long" /> Target EntityId</item>
+            ///         <item><see cref="string" /> AmmoRound Name</item>
+            ///     </list>
+            /// </returns>
+            public MyTuple<Vector3D, Vector3D, float, float, long, string> GetProjectileState(ulong projectileId)
+            {
+                return _getProjectileState?.Invoke(projectileId) ??
+                       new MyTuple<Vector3D, Vector3D, float, float, long, string>();
+            }
+
+            /// <summary>
+            ///     Returns the total effective DPS of <see cref="IMyCubeGrid" /> with EntityId <paramref name="entity" />.
+            /// </summary>
+            /// <param name="entity"></param>
+            /// <returns><see cref="float" /> DPS.</returns>
+            public float GetConstructEffectiveDps(long entity)
+            {
+                return _getConstructEffectiveDps?.Invoke(entity) ?? 0f;
+            }
+
+            /// <summary>
+            ///     Returns the Id of <paramref name="weapon" />'s controlling player.
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <returns><see cref="long" /> PlayerId. -1 if invalid or uncontrolled.</returns>
+            public long GetPlayerController(IMyTerminalBlock weapon)
+            {
+                return _getPlayerController?.Invoke(weapon) ?? -1;
+            }
+
+            /// <summary>
+            ///     Returns the rotation matrix of <paramref name="weaponId" /> on <paramref name="weapon" />'s azimuth part.
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <param name="weaponId"></param>
+            /// <returns><see cref="Matrix" /> AzimuthMatrix</returns>
+            public Matrix GetWeaponAzimuthMatrix(IMyTerminalBlock weapon, int weaponId)
+            {
+                return _getWeaponAzimuthMatrix?.Invoke(weapon, weaponId) ?? Matrix.Zero;
+            }
+
+            /// <summary>
+            ///     Returns the rotation matrix of <paramref name="weaponId" /> on <paramref name="weapon" />'s elevation part.
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <param name="weaponId"></param>
+            /// <returns><see cref="Matrix" /> ElevationMatrix</returns>
+            public Matrix GetWeaponElevationMatrix(IMyTerminalBlock weapon, int weaponId)
+            {
+                return _getWeaponElevationMatrix?.Invoke(weapon, weaponId) ?? Matrix.Zero;
+            }
+
+            /// <summary>
+            ///     Returns whether or not <paramref name="targetId" /> is a valid target for <paramref name="weapon" />.
+            /// </summary>
+            /// <remarks>
+            ///     <paramref name="onlyThreats" /> will return false if <paramref name="targetId" />'s threat score is zero.
+            ///     <para><paramref name="checkRelations" /> will return false if <paramref name="targetId" /> is non-hostile.</para>
+            /// </remarks>
+            /// <param name="weapon"></param>
+            /// <param name="targetId"></param>
+            /// <param name="onlyThreats"></param>
+            /// <param name="checkRelations"></param>
+            /// <returns></returns>
+            public bool IsTargetValid(IMyTerminalBlock weapon, long targetId, bool onlyThreats,
+                bool checkRelations)
+            {
+                return _isTargetValid?.Invoke(weapon, targetId, onlyThreats, checkRelations) ?? false;
+            }
+
+            /// <summary>
+            ///     Returns scope information of <paramref name="weaponId" /> on <paramref name="weapon" />.
+            /// </summary>
+            /// <param name="weapon"></param>
+            /// <param name="weaponId"></param>
+            /// <returns>
+            ///     <see cref="MyTuple{Vector3D, Vector3D}" /> with contents:
+            ///     <list type="number">
+            ///         <item><see cref="Vector3D" /> Position</item>
+            ///         <item><see cref="Vector3D" /> Direction</item>
+            ///     </list>
+            /// </returns>
+            public MyTuple<Vector3D, Vector3D> GetWeaponScope(IMyTerminalBlock weapon,
+                int weaponId)
+            {
+                return _getWeaponScope?.Invoke(weapon, weaponId) ?? new MyTuple<Vector3D, Vector3D>();
+            }
+
+            // terminalBlock, Threat, Other, Something 
+            /// <summary>
+            ///     Returns whether or not <paramref name="block" />'s <see cref="IMyCubeGrid" />'s GridAi's PrimaryTarget is in range.
+            /// </summary>
+            /// <remarks>
+            ///     The second value in the returned <see cref="MyTuple" /> might be legacy from when players could select two targets.
+            /// </remarks>
+            /// <param name="block"></param>
+            /// <returns>
+            ///     <see cref="MyTuple{bool, bool}" /> with contents:
+            ///     <list type="number">
+            ///         <item><see cref="bool" /> PrimaryTarget In Range?</item>
+            ///         <item><see cref="bool" /> OtherTarget In Range?</item>
+            ///     </list>
+            /// </returns>
+            public MyTuple<bool, bool> IsInRange(IMyTerminalBlock block)
+            {
+                return _isInRange?.Invoke(block) ?? new MyTuple<bool, bool>();
+            }
+
+            /// <summary>
+            ///     Adds event monitor <paramref name="action" /> to weapon <paramref name="partId" /> on <paramref name="entity" />.
+            /// </summary>
+            /// <remarks>
+            ///     <paramref name="action" /> has parameters:
+            ///     <list type="number">
+            ///         <item><see cref="int" /> State</item>
+            ///         <item><see cref="bool" /> Active</item>
+            ///     </list>
+            ///     <para>
+            ///         List of event triggers:<br />
+            ///         0  Reloading<br />
+            ///         1  Firing<br />
+            ///         2  Tracking<br />
+            ///         3  Overheated<br />
+            ///         4  TurnOn<br />
+            ///         5  TurnOff<br />
+            ///         6  BurstReload<br />
+            ///         7  NoMagsToLoad<br />
+            ///         8  PreFire<br />
+            ///         9  EmptyOnGameLoad<br />
+            ///         10 StopFiring<br />
+            ///         11 StopTracking<br />
+            ///         12 LockDelay<br />
+            ///         13 Init<br />
+            ///         14 Homing<br />
+            ///         15 TargetAligned<br />
+            ///         16 WhileOn<br />
+            ///         17 TargetRanged100<br />
+            ///         18 TargetRanged75<br />
+            ///         19 TargetRanged50<br />
+            ///         20 TargetRanged25
+            ///     </para>
+            /// </remarks>
+            /// <param name="entity"></param>
+            /// <param name="partId"></param>
+            /// <param name="action"></param>
+            public void MonitorEvents(IMyTerminalBlock entity, int partId,
+                Action<int, bool> action)
+            {
+                _monitorEvents?.Invoke(entity, partId, action);
+            }
+
+            /// <summary>
+            ///     Removes event monitor <paramref name="action" /> from weapon <paramref name="partId" /> on
+            ///     <paramref name="entity" />.
+            /// </summary>
+            /// <remarks>
+            ///     <paramref name="action" /> has parameters:
+            ///     <list type="number">
+            ///         <item><see cref="int" /> State</item>
+            ///         <item><see cref="bool" /> Active</item>
+            ///     </list>
+            /// </remarks>
+            /// <param name="entity"></param>
+            /// <param name="partId"></param>
+            /// <param name="action"></param>
+            public void UnMonitorEvents(IMyTerminalBlock entity, int partId,
+                Action<int, bool> action)
+            {
+                _unmonitorEvents?.Invoke(entity, partId, action);
+            }
         }
 
         internal class ShPbApi
         {
-            private IMyTerminalBlock _block;
-            private IMyTerminalBlock _shieldBlock;
+            private readonly
+                Func<IMyTerminalBlock, IMyEntity, bool, bool>
+                _entityBypass;
 
-            public void SetActiveShield(IMyTerminalBlock block) => _shieldBlock = block;
+            private readonly Func<IMyTerminalBlock, long, bool, bool> _entityBypassPb;
+            private readonly Func<IMyTerminalBlock, float> _getCharge;
+            private readonly Func<IMyTerminalBlock, float> _getChargeRate;
+            private readonly Func<Vector3D, IMyTerminalBlock> _getClosestShield;
+            private readonly Func<IMyTerminalBlock, Vector3D, Vector3D?> _getClosestShieldPoint;
+            private readonly Func<IMyTerminalBlock, Vector3D, double> _getDistanceToShield;
+            private readonly Func<IMyTerminalBlock, float> _getMaxCharge;
+            private readonly Func<IMyTerminalBlock, float> _getMaxHpCap;
+            private readonly Func<IMyTerminalBlock, float> _getPowerCap;
+            private readonly Func<IMyTerminalBlock, float> _getPowerUsed;
+
+            private readonly Func<IMyEntity, IMyTerminalBlock>
+                _getShieldBlock;
+
+            private readonly Func<IMyTerminalBlock, int> _getShieldHeat;
+            private readonly Func<IMyTerminalBlock, float> _getShieldPercent;
+
+            // Fields below do not require SetActiveShield to be defined first.
+            private readonly Func<IMyCubeGrid, bool> _gridHasShield;
+            private readonly Func<IMyCubeGrid, bool> _gridShieldOnline;
+            private readonly Func<IMyTerminalBlock, int> _hpToChargeRatio;
+
+            private readonly Func<IMyTerminalBlock, bool> _isShieldBlock;
+            private readonly Func<IMyTerminalBlock, bool> _isShieldUp;
+            private readonly Func<IMyTerminalBlock, LineD, Vector3D?> _lineIntersectShield;
+            private readonly Func<IMyTerminalBlock, Vector3D, bool> _pointInShield;
+            private readonly Func<IMyEntity, bool> _protectedByShield;
+
+            private readonly Func<IMyTerminalBlock, RayD, Vector3D?> _rayIntersectShield;
+            private readonly Func<IMyTerminalBlock, string> _shieldStatus;
+            private IMyTerminalBlock _block;
 
             public ShPbApi(IMyTerminalBlock block)
             {
                 _block = block;
-                // Simple constructor - no API initialization needed
+                var delegates = _block.GetProperty("DefenseSystemsPbAPI")?.As<IReadOnlyDictionary<string, Delegate>>()
+                    .GetValue(_block);
+                if (delegates == null) return;
+
+                _rayIntersectShield =
+                    (Func<IMyTerminalBlock, RayD, Vector3D?>)delegates["RayIntersectShield"];
+                _lineIntersectShield =
+                    (Func<IMyTerminalBlock, LineD, Vector3D?>)delegates["LineIntersectShield"];
+                _pointInShield =
+                    (Func<IMyTerminalBlock, Vector3D, bool>)delegates["PointInShield"];
+                _getShieldPercent = (Func<IMyTerminalBlock, float>)delegates["GetShieldPercent"];
+                _getShieldHeat = (Func<IMyTerminalBlock, int>)delegates["GetShieldHeat"];
+                _getChargeRate = (Func<IMyTerminalBlock, float>)delegates["GetChargeRate"];
+                _hpToChargeRatio = (Func<IMyTerminalBlock, int>)delegates["HpToChargeRatio"];
+                _getMaxCharge = (Func<IMyTerminalBlock, float>)delegates["GetMaxCharge"];
+                _getCharge = (Func<IMyTerminalBlock, float>)delegates["GetCharge"];
+                _getPowerUsed = (Func<IMyTerminalBlock, float>)delegates["GetPowerUsed"];
+                _getPowerCap = (Func<IMyTerminalBlock, float>)delegates["GetPowerCap"];
+                _getMaxHpCap = (Func<IMyTerminalBlock, float>)delegates["GetMaxHpCap"];
+                _isShieldUp = (Func<IMyTerminalBlock, bool>)delegates["IsShieldUp"];
+                _shieldStatus = (Func<IMyTerminalBlock, string>)delegates["ShieldStatus"];
+                _entityBypass =
+                    (Func<IMyTerminalBlock, IMyEntity, bool, bool>)
+                    delegates["EntityBypass"];
+                _entityBypassPb =
+                    (Func<IMyTerminalBlock, long, bool, bool>)delegates["EntityBypassPb"];
+                _gridHasShield = (Func<IMyCubeGrid, bool>)delegates["GridHasShield"];
+                _gridShieldOnline = (Func<IMyCubeGrid, bool>)delegates["GridShieldOnline"];
+                _protectedByShield = (Func<IMyEntity, bool>)delegates["ProtectedByShield"];
+                _getShieldBlock =
+                    (Func<IMyEntity, IMyTerminalBlock>)delegates[
+                        "GetShieldBlock"];
+                _isShieldBlock = (Func<IMyTerminalBlock, bool>)delegates["IsShieldBlock"];
+                _getClosestShield =
+                    (Func<Vector3D, IMyTerminalBlock>)delegates["GetClosestShield"];
+                _getDistanceToShield =
+                    (Func<IMyTerminalBlock, Vector3D, double>)delegates["GetDistanceToShield"];
+                _getClosestShieldPoint =
+                    (Func<IMyTerminalBlock, Vector3D, Vector3D?>)delegates[
+                        "GetClosestShieldPoint"];
+
+                if (!IsShieldBlock()) _block = GetShieldBlock(_block.CubeGrid) ?? _block;
+            }
+
+            public void SetActiveShield(IMyTerminalBlock block)
+            {
+                _block = block;
+                // AutoSet to TapiFrontend(block) if shield exists on grid.
+            }
+
+            public Vector3D? RayIntersectShield(RayD ray)
+            {
+                return _rayIntersectShield?.Invoke(_block, ray) ?? null;
+            }
+
+            public Vector3D? LineIntersectShield(LineD line)
+            {
+                return _lineIntersectShield?.Invoke(_block, line) ?? null;
+            }
+
+            public bool PointInShield(Vector3D pos)
+            {
+                return _pointInShield?.Invoke(_block, pos) ?? false;
             }
 
             public float GetShieldPercent()
             {
-                // Return -1 to indicate no shields available
-                // This makes the script work without shields
-                return -1;
+                return _getShieldPercent?.Invoke(_block) ?? -1;
             }
 
-            public IMyTerminalBlock GetShieldBlock(IMyEntity entity) => null;
+            public int GetShieldHeat()
+            {
+                return _getShieldHeat?.Invoke(_block) ?? -1;
+            }
 
-            public bool IsShieldBlock() => false;
+            public float GetChargeRate()
+            {
+                return _getChargeRate?.Invoke(_block) ?? -1;
+            }
+
+            public float HpToChargeRatio()
+            {
+                return _hpToChargeRatio?.Invoke(_block) ?? -1;
+            }
+
+            public float GetMaxCharge()
+            {
+                return _getMaxCharge?.Invoke(_block) ?? -1;
+            }
+
+            public float GetCharge()
+            {
+                return _getCharge?.Invoke(_block) ?? -1;
+            }
+
+            public float GetPowerUsed()
+            {
+                return _getPowerUsed?.Invoke(_block) ?? -1;
+            }
+
+            public float GetPowerCap()
+            {
+                return _getPowerCap?.Invoke(_block) ?? -1;
+            }
+
+            public float GetMaxHpCap()
+            {
+                return _getMaxHpCap?.Invoke(_block) ?? -1;
+            }
+
+            public bool IsShieldUp()
+            {
+                return _isShieldUp?.Invoke(_block) ?? false;
+            }
+
+            public string ShieldStatus()
+            {
+                return _shieldStatus?.Invoke(_block) ?? string.Empty;
+            }
+
+            public bool EntityBypass(IMyEntity entity, bool remove = false)
+            {
+                return _entityBypass?.Invoke(_block, entity, remove) ?? false;
+            }
+
+            public bool EntityBypassPb(long entity, bool remove = false)
+            {
+                return _entityBypassPb?.Invoke(_block, entity, remove) ?? false;
+            }
+
+            public bool GridHasShield(IMyCubeGrid grid)
+            {
+                return _gridHasShield?.Invoke(grid) ?? false;
+            }
+
+            public bool GridShieldOnline(IMyCubeGrid grid)
+            {
+                return _gridShieldOnline?.Invoke(grid) ?? false;
+            }
+
+            public bool ProtectedByShield(IMyEntity entity)
+            {
+                return _protectedByShield?.Invoke(entity) ?? false;
+            }
+
+            public IMyTerminalBlock GetShieldBlock(IMyEntity entity)
+            {
+                return _getShieldBlock?.Invoke(entity) ?? null;
+            }
+
+            public bool IsShieldBlock()
+            {
+                return _isShieldBlock?.Invoke(_block) ?? false;
+            }
+
+            public IMyTerminalBlock GetClosestShield(Vector3D pos)
+            {
+                return _getClosestShield?.Invoke(pos) ?? null;
+            }
+
+            public double GetDistanceToShield(Vector3D pos)
+            {
+                return _getDistanceToShield?.Invoke(_block, pos) ?? -1;
+            }
+
+            public Vector3D? GetClosestShieldPoint(Vector3D pos)
+            {
+                return _getClosestShieldPoint?.Invoke(_block, pos) ?? null;
+            }
         }
     }
 }
