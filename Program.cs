@@ -62,15 +62,11 @@ namespace IngameScript
         private readonly ShPbApi _myShApi;
         private readonly WcPbApi _myWcApi;
 
-        public readonly List<double> Runtimes = new List<double>(new double[100]);
-        private double _maxRuntime;
-
-        private readonly List<double> _runtimeSamples = new List<double>(new double[60]); // 60 samples like Isy's
-        private int _runtimeIndex;
-
         // State machine instead of state ring
         private Mode _currentMode = Mode.Idle;
         private ThirdsTimer _stateTimer;
+
+        private readonly Profiler _profiler;
 
         // This file contains your actual script.
         //
@@ -129,6 +125,9 @@ namespace IngameScript
             _myWcApi.Activate(Me);
             _myShApi = new ShPbApi(Me);
             _display = new DisplayManager();
+
+            _profiler = new Profiler(60, Runtime);
+
             if (Me.CustomData == "")
                 BasicConfig();
             Config();
@@ -360,6 +359,8 @@ namespace IngameScript
 
         public void Main(string argument, UpdateType updateSource)
         {
+            _profiler.Run();
+
             // Handle GPS argument input
             if (!string.IsNullOrEmpty(argument) && argument.StartsWith("GPS:"))
             {
@@ -486,7 +487,6 @@ namespace IngameScript
             LocateObjectives();
         }
 
-// Keep your UpdateDisplayData method but make it lighter:
         private void UpdateDisplayData()
         {
             // Core status information
@@ -507,23 +507,9 @@ namespace IngameScript
             if (_currentMode == Mode.Shoot || _currentMode == Mode.Lead)
                 _display.SetShootingData(_shootAngle, _shootDisplacement);
 
-            // Proper performance tracking like Isy's script
-            UpdatePerformanceTracking();
-
+            // Use the new profiler for performance data
             var perfData = FormatPerformanceData();
             _display.SetPerformanceData(perfData);
-        }
-
-        private void UpdatePerformanceTracking()
-        {
-            // Track runtime over time like Isy's script
-            var currentRuntime = Runtime.LastRunTimeMs;
-
-            _runtimeIndex = _runtimeIndex >= 99 ? 0 : _runtimeIndex + 1;
-            Runtimes[_runtimeIndex] = currentRuntime;
-
-            if (currentRuntime > _maxRuntime)
-                _maxRuntime = currentRuntime;
         }
 
         private string FormatPerformanceData()
@@ -542,23 +528,11 @@ namespace IngameScript
 
             sb.AppendLine();
 
-            // Runtime tracking with proper averaging
-            var currentRuntime = Runtime.LastRunTimeMs;
-
-            // Update runtime samples
-            _runtimeIndex = _runtimeIndex >= 59 ? 0 : _runtimeIndex + 1;
-            _runtimeSamples[_runtimeIndex] = currentRuntime;
-
-            // Track max
-            if (currentRuntime > _maxRuntime)
-                _maxRuntime = currentRuntime;
-
-            // Calculate average
-            var avgRuntime = _runtimeSamples.Where(x => x > 0).DefaultIfEmpty(0).Average();
-
-            sb.AppendLine($"Last Runtime: {currentRuntime:N3} ms");
-            sb.AppendLine($"Max Runtime: {_maxRuntime:N3} ms");
-            sb.AppendLine($"Avg Runtime: {avgRuntime:N3} ms");
+            // Use Profiler data for runtime tracking
+            sb.AppendLine($"Last Runtime: {Runtime.LastRunTimeMs:N3} ms");
+            sb.AppendLine($"Max Runtime: {_profiler.MaxMs:N3} ms");
+            sb.AppendLine($"Min Runtime: {_profiler.MinMs:N3} ms");
+            sb.AppendLine($"Avg Runtime: {_profiler.AverageMs:N3} ms");
 
             sb.AppendLine();
             sb.AppendLine("Instructions per Method:");
@@ -2861,6 +2835,53 @@ kThreat=1";
             public Vector3D? GetClosestShieldPoint(Vector3D pos)
             {
                 return _getClosestShieldPoint?.Invoke(_block, pos);
+            }
+        }
+
+        public class Profiler
+        {
+            public double AverageMs => _averageMs;
+            public double MaxMs { get; private set; }
+            public double MinMs { get; private set; }
+
+            private readonly double[] _history;
+            private int _historyBufferIndex = 0;
+            private double _averageMs = 0;
+
+            private readonly IMyGridProgramRuntimeInfo _runtimeInfo;
+
+            public Profiler(int historyLength, IMyGridProgramRuntimeInfo runtime)
+            {
+                _history = new double[historyLength];
+                _runtimeInfo = runtime;
+
+                _averageMs = _runtimeInfo.LastRunTimeMs;
+                MaxMs = _runtimeInfo.LastRunTimeMs;
+                MinMs = _runtimeInfo.LastRunTimeMs;
+            }
+
+            public void Run()
+            {
+                _averageMs -= _history[_historyBufferIndex] / _history.Length;
+
+                double lastRunMs = _runtimeInfo.LastRunTimeMs;
+                _averageMs += (_history[_historyBufferIndex] = lastRunMs) / _history.Length;
+
+                if (lastRunMs > MaxMs)
+                    MaxMs = lastRunMs;
+                if (lastRunMs < MinMs)
+                    MinMs = lastRunMs;
+
+                _historyBufferIndex++;
+                if (_historyBufferIndex >= _history.Length)
+                {
+                    _historyBufferIndex = 0;
+                    // recompute average fully to eliminate drift from floating point error
+                    _averageMs = _history.Average();
+
+                    MaxMs = _runtimeInfo.LastRunTimeMs;
+                    MinMs = _runtimeInfo.LastRunTimeMs;
+                }
             }
         }
     }
