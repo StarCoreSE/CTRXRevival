@@ -68,6 +68,14 @@ namespace IngameScript
 
         private readonly Profiler _profiler;
 
+        private int _wcTargetUpdateTimer = 0;
+        private const int WC_UPDATE_INTERVAL = 10; // Update WC targets every 10 ticks
+
+        private IMyGyro _masterGyro; // Single gyro for control
+        private int _igcCheckTimer = 0;
+        private const int IGC_CHECK_INTERVAL = 10; // Check IGC every 10 ticks
+
+
         // This file contains your actual script.
         //
         // You can either keep all your code here, or you can create separate
@@ -359,6 +367,7 @@ namespace IngameScript
 
         public void Main(string argument, UpdateType updateSource)
         {
+            // Add profiler update at the beginning of Main
             _profiler.Run();
 
             // Handle GPS argument input
@@ -393,12 +402,23 @@ namespace IngameScript
                 }
                 else if (_count == 5)
                 {
-                    AssignTarget();
+                    // OPTIMIZED: Only update WC targets periodically
+                    if (_wcTargetUpdateTimer++ >= WC_UPDATE_INTERVAL)
+                    {
+                        AssignTarget();
+                        _wcTargetUpdateTimer = 0;
+                    }
+
                     ShootMissiles();
                 }
                 else if (_count == 8)
                 {
-                    CheckMessages();
+                    // OPTIMIZED: Only check IGC messages periodically
+                    if (_igcCheckTimer++ >= IGC_CHECK_INTERVAL)
+                    {
+                        CheckMessages();
+                        _igcCheckTimer = 0;
+                    }
                 }
 
                 // Only update display data every 9th tick (when Count resets to 0)
@@ -424,7 +444,12 @@ namespace IngameScript
                 _comms.ClearMessages();
                 _display.AddStatusInfo("Message: " + message);
 
-                CheckMessages(); // This should run even in standby to catch "Begin" commands
+                // Check messages less frequently in standby too
+                if (_igcCheckTimer++ >= IGC_CHECK_INTERVAL)
+                {
+                    CheckMessages();
+                    _igcCheckTimer = 0;
+                }
 
                 _display.UpdateDisplay();
                 Echo(_display.GetDisplayContent());
@@ -963,97 +988,81 @@ namespace IngameScript
         {
             // Handle regular drone communications
             _comms.RecieveMessages();
-            foreach (var message in _comms.Messages)
+
+            // Only process if we have messages
+            if (_comms.Messages.Count > 0)
             {
-                var messageType = message.Split(':')[0];
-                if (messageType.ToLower() == "Priority".ToLower())
+                foreach (var message in _comms.Messages)
                 {
-                    var name = message.Split(':')[1];
-                    if (name == "0")
-                        _priorityTarget = 0;
-                    foreach (var target in _threats)
-                        if (target.Name.Contains(name))
-                            _priorityTarget = target.EntityId;
-                }
-                else if (messageType.ToLower() == "Loiter".ToLower())
-                {
-                    var name = message.Split(':')[1];
-                    double a = 0;
-                    double.TryParse(name, out a);
-                    if (a != 0)
+                    var messageType = message.Split(':')[0];
+                    if (messageType.ToLower() == "Priority".ToLower())
                     {
+                        var name = message.Split(':')[1];
+                        if (name == "0")
+                            _priorityTarget = 0;
+                        foreach (var target in _threats)
+                            if (target.Name.Contains(name))
+                                _priorityTarget = target.EntityId;
+                    }
+                    else if (messageType.ToLower() == "Range".ToLower())
+                    {
+                        var name = message.Split(':')[1];
+                        double a = 0;
+                        double.TryParse(name, out a);
+                        if (a != 0)
+                            _engageRange = a;
+                    }
+                    else if (messageType.ToLower() == "AllowRedirect".ToLower())
+                    {
+                        _allowRedirect = !_allowRedirect;
+                        _display.AddDebugInfo($"Allow Target Redirects: {_allowRedirect}");
+                    }
+                    else if (messageType.ToLower() == "GPS".ToLower() && message.Contains(":"))
+                    {
+                        // Handle GPS command through IGC
+                        var gpsData = message.Substring(4); // Remove "GPS:" prefix
+                        ParseGps("GPS:" + gpsData);
                     }
                 }
-                else if (messageType.ToLower() == "Range".ToLower())
-                {
-                    var name = message.Split(':')[1];
-                    double a = 0;
-                    double.TryParse(name, out a);
-                    if (a != 0)
-                        _engageRange = a;
-                }
-                else if (messageType.ToLower() == "AllowRedirect".ToLower())
-                {
-                    _allowRedirect = !_allowRedirect;
-                    _display.AddDebugInfo($"Allow Target Redirects: {_allowRedirect}");
-                }
-                else if (messageType.ToLower() == "GPS".ToLower() && message.Contains(":"))
-                {
-                    // Handle GPS command through IGC
-                    var gpsData = message.Substring(4); // Remove "GPS:" prefix
-                    ParseGps("GPS:" + gpsData);
-                }
+
+                _comms.ClearMessages();
             }
 
-            _comms.ClearMessages();
-
-            _display.AddDebugInfo($"Redirect settings: tag='{_redirectTag}', allow={_allowRedirect}");
-            // Handle target redirect messages
-// Handle target redirect messages
-            while (_redirectListener.HasPendingMessage)
+            // Handle target redirect messages - only if enabled
+            if (_allowRedirect && _redirectListener.HasPendingMessage)
             {
-                var redirectMsg = _redirectListener.AcceptMessage();
-                _display.AddDebugInfo($"IGC: Tag='{redirectMsg.Tag}', Data={redirectMsg.Data}");
-
-                if (redirectMsg.Tag == _redirectTag && _allowRedirect)
+                while (_redirectListener.HasPendingMessage)
                 {
-                    // Check what type of data we received
-                    if (redirectMsg.Data is string)
+                    var redirectMsg = _redirectListener.AcceptMessage();
+
+                    if (redirectMsg.Tag == _redirectTag)
                     {
-                        // Handle string commands
-                        string command = (string)redirectMsg.Data;
-                        _display.AddDebugInfo($"Received command: {command}");
-
-                        if (command == "Begin" && !_run && !_runPerm)
+                        // Check what type of data we received
+                        if (redirectMsg.Data is string)
                         {
-                            Config();
-                            _countdown = new Random((int)Me.EntityId).Next(1, 20);
-                            _runPerm = true;
-                            _display.AddDebugInfo("Begin command processed");
+                            // Handle string commands
+                            string command = (string)redirectMsg.Data;
+
+                            if (command == "Begin" && !_run && !_runPerm)
+                            {
+                                Config();
+                                _countdown = new Random((int)Me.EntityId).Next(1, 20);
+                                _runPerm = true;
+                            }
+                            else if (command == "Stop")
+                            {
+                                _run = false;
+                                _runPerm = false;
+                            }
                         }
-                        else if (command == "Stop")
+                        else if (redirectMsg.Data is long)
                         {
-                            _run = false;
-                            _runPerm = false;
-                            _display.AddDebugInfo("Stop command processed");
+                            // Handle target redirects (EntityID)
+                            var targetId = (long)redirectMsg.Data;
+                            var success = _myWcApi.SetAiFocus(Me, targetId);
+                            _priorityTarget = targetId;
                         }
-                        // Add other string commands as needed
                     }
-                    else if (redirectMsg.Data is long)
-                    {
-                        // Handle target redirects (EntityID)
-                        var targetId = (long)redirectMsg.Data;
-                        _display.AddDebugInfo($"PROCESSING REDIRECT to {targetId}");
-
-                        var success = _myWcApi.SetAiFocus(Me, targetId);
-                        _display.AddDebugInfo($"SetAiFocus result: {success}");
-
-                        _priorityTarget = targetId;
-                    }
-                }
-                else
-                {
-                    _display.AddDebugInfo($"REDIRECT IGNORED - allow: {_allowRedirect}");
                 }
             }
         }
@@ -1577,7 +1586,8 @@ kThreat=1";
             private readonly Pid _yaw;
             private readonly Pid _pitch;
             private readonly Pid _roll;
-            private readonly List<IMyGyro> _gyros = new List<IMyGyro>();
+            private readonly IMyGyro _masterGyro; // Single control gyro
+            private readonly List<IMyGyro> _allGyros = new List<IMyGyro>(); // For turning on/off
             public IMyTerminalBlock ForwardBlock;
 
             public MyGyroDriver(Pid yaw, Pid pitch, Pid roll, IMyGridTerminalSystem gts, IMyRemoteControl forwardBlock)
@@ -1585,28 +1595,60 @@ kThreat=1";
                 _pitch = pitch;
                 _yaw = yaw;
                 _roll = roll;
-                gts.GetBlocksOfType(_gyros);
+                gts.GetBlocksOfType(_allGyros);
                 ForwardBlock = forwardBlock;
+
+                // Find the master gyro - prefer one aligned with the forward block
+                _masterGyro = FindBestGyro(forwardBlock);
+
+                // Enable override on master, disable on others
+                foreach (var gyro in _allGyros)
+                {
+                    if (gyro == _masterGyro)
+                    {
+                        gyro.GyroOverride = true;
+                    }
+                    else
+                    {
+                        gyro.GyroOverride = false;
+                    }
+                }
+            }
+
+            private IMyGyro FindBestGyro(IMyRemoteControl forwardBlock)
+            {
+                // Try to find a gyro aligned with the forward block
+                foreach (var gyro in _allGyros)
+                {
+                    if (gyro.IsFunctional &&
+                        Vector3D.Dot(gyro.WorldMatrix.Forward, forwardBlock.WorldMatrix.Forward) > 0.9)
+                    {
+                        return gyro;
+                    }
+                }
+
+                // Fallback to first functional gyro
+                return _allGyros.FirstOrDefault(g => g.IsFunctional) ?? _allGyros.FirstOrDefault();
             }
 
             public void ApplyGyroOverride(Vector3D rotationVec)
             {
+                if (_masterGyro == null || !_masterGyro.IsFunctional) return;
+
+                // OPTIMIZED: Only transform for the master gyro
                 rotationVec = new Vector3D(-rotationVec.X, rotationVec.Y, rotationVec.Z);
                 var relativeRotationVec = Vector3D.TransformNormal(rotationVec, ForwardBlock.WorldMatrix);
+                var transformedRotationVec =
+                    Vector3D.TransformNormal(relativeRotationVec, Matrix.Transpose(_masterGyro.WorldMatrix));
 
-                foreach (var thisGyro in _gyros)
-                {
-                    var transformedRotationVec =
-                        Vector3D.TransformNormal(relativeRotationVec, Matrix.Transpose(thisGyro.WorldMatrix));
-                    thisGyro.Pitch = (float)MathHelper.Clamp(transformedRotationVec.X, -1f, 1f);
-                    thisGyro.Yaw = (float)MathHelper.Clamp(transformedRotationVec.Y, -1f, 1f);
-                    thisGyro.Roll = (float)MathHelper.Clamp(transformedRotationVec.Z, -1f, 1f);
-                    thisGyro.GyroOverride = true;
-                }
+                _masterGyro.Pitch = (float)MathHelper.Clamp(transformedRotationVec.X, -1f, 1f);
+                _masterGyro.Yaw = (float)MathHelper.Clamp(transformedRotationVec.Y, -1f, 1f);
+                _masterGyro.Roll = (float)MathHelper.Clamp(transformedRotationVec.Z, -1f, 1f);
             }
 
             internal void Load(Vector3D tangentVector, Vector3D nearNormalVector)
             {
+                // OPTIMIZED: Direct calculation without extra transformations
                 var biTangentVector = Vector3D.Cross(tangentVector, nearNormalVector);
                 var normalVector = Vector3D.Cross(tangentVector, biTangentVector);
                 var transformedTangent =
@@ -1630,7 +1672,6 @@ kThreat=1";
                 gyroRpms.Y = _yaw.Run();
                 gyroRpms.Z = _roll.Run();
 
-                // Apply some smoothing to reduce jitter
                 ApplyGyroOverride(gyroRpms);
             }
         }
