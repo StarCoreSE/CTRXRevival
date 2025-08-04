@@ -40,6 +40,21 @@ namespace IngameScript
          * top of your final script. You can safely delete this file if you do not want any such comments.
          */
 
+        // Performance monitoring variables
+        StringBuilder perfData = new StringBuilder("No performance Information available!");
+        Dictionary<string, int> perfMethods = new Dictionary<string, int>();
+        List<int> perfInstructions = new List<int>(new int[100]);
+        List<double> perfRuntimes = new List<double>(new double[100]);
+        double maxInstructions, maxRuntime;
+        int perfIndex = 0;
+        DateTime perfStartTime;
+
+        string[] perfSteps =
+        {
+            "Travel", "Lead", "Shoot", "FollowThrough", "TargetSelection", "WeaponManagement",
+            "Communications", "Navigation", "ThrustControl", "GyroControl"
+        };
+
         List<PID> Controllers1D;
         List<PI3D> Controllers3D;
         IMyRemoteControl RemoteControl;
@@ -222,8 +237,55 @@ namespace IngameScript
             Navigation.Start();
         }
 
+        // Performance monitoring methods
+        void StartPerformanceTimer(bool reset = false)
+        {
+            if (reset)
+            {
+                perfStartTime = DateTime.Now;
+                return;
+            }
+        }
+
+        void UpdatePerformanceData(string methodName)
+        {
+            perfIndex = perfIndex >= 99 ? 0 : perfIndex + 1;
+            int instructions = Runtime.CurrentInstructionCount;
+            if (instructions > maxInstructions)
+                maxInstructions = instructions;
+            perfInstructions[perfIndex] = instructions;
+            double avgInstructions = perfInstructions.Sum() / perfInstructions.Count;
+
+            perfData.Clear();
+            perfData.Append("Instructions: " + instructions + " / " + Runtime.MaxInstructionCount + "\n");
+            perfData.Append("Max. Instructions: " + maxInstructions + " / " + Runtime.MaxInstructionCount + "\n");
+            perfData.Append("Avg. Instructions: " + Math.Floor(avgInstructions) + " / " + Runtime.MaxInstructionCount +
+                            "\n\n");
+
+            double runtime = (DateTime.Now - perfStartTime).TotalMilliseconds;
+            if (runtime > maxRuntime && perfMethods.ContainsKey(methodName))
+                maxRuntime = runtime;
+            perfRuntimes[perfIndex] = runtime;
+            double avgRuntime = perfRuntimes.Sum() / perfRuntimes.Count;
+
+            perfData.Append("Last runtime: " + Math.Round(runtime, 4) + " ms\n");
+            perfData.Append("Max. runtime: " + Math.Round(maxRuntime, 4) + " ms\n");
+            perfData.Append("Avg. runtime: " + Math.Round(avgRuntime, 4) + " ms\n\n");
+
+            perfData.Append("Instructions per Method:\n");
+            perfMethods[methodName] = instructions;
+            foreach (var item in perfMethods.OrderByDescending(x => x.Value))
+            {
+                perfData.Append("- " + item.Key + ": " + item.Value + "\n");
+            }
+
+            perfData.Append("\n");
+        }
+
         public void Main(string argument, UpdateType updateSource)
         {
+            StartPerformanceTimer(true);
+
             // Handle GPS argument input
             if (!string.IsNullOrEmpty(argument) && argument.StartsWith("GPS:"))
             {
@@ -258,25 +320,37 @@ namespace IngameScript
 
                 if (Count % 3 == 0)
                 {
+                    StartPerformanceTimer();
                     Navigation.Run();
+                    UpdatePerformanceData("Navigation");
                 }
                 else if (Count % 3 == 1)
                 {
+                    StartPerformanceTimer();
                     ThrustDriver.Run();
+                    UpdatePerformanceData("ThrustControl");
+                    StartPerformanceTimer();
                     GyroDriver.Run();
+                    UpdatePerformanceData("GyroControl");
                 }
                 else if (Count == 2)
                 {
+                    StartPerformanceTimer();
                     Target = PickTarget(); // This now respects WC AI focus first
+                    UpdatePerformanceData("TargetSelection");
                 }
                 else if (Count == 5)
                 {
+                    StartPerformanceTimer();
                     AssignTarget();
                     ShootMissiles();
+                    UpdatePerformanceData("WeaponManagement");
                 }
                 else if (Count == 8)
                 {
+                    StartPerformanceTimer();
                     CheckMessages();
+                    UpdatePerformanceData("Communications");
                 }
 
                 Count++;
@@ -284,6 +358,10 @@ namespace IngameScript
                 {
                     Count = 0;
                 }
+
+                // Display performance data in Echo
+                Echo("\n=== PERFORMANCE ===");
+                Echo(perfData.ToString());
             }
             else
             {
