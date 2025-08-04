@@ -295,11 +295,10 @@ namespace IngameScript
                     }
                     else if (_stateTimer.Dn)
                     {
-                        // Check if we should continue engaging or back off
                         var targetRange = (_target.Position - Me.CubeGrid.GetPosition()).Length();
-                        if (targetRange > _engageRange * 1.5) // Too far, go back to travel
+                        if (targetRange > _engageRange * 1.5)
                         {
-                            TransitionToState(Mode.Travel);
+                            TransitionToState(Mode.Lead); // Always re-engage if target exists
                         }
                         else
                         {
