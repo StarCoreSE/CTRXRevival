@@ -16,12 +16,12 @@ namespace IngameScript
     {
         public enum Mode
         {
-            Idle,      // New state for when no target/waypoint
-            Travel,    // Moving to waypoint or maintaining range
-            Lead,      // Acquiring target lock
-            Shoot,     // Actively shooting
+            Idle, // New state for when no target/waypoint
+            Travel, // Moving to waypoint or maintaining range
+            Lead, // Acquiring target lock
+            Shoot, // Actively shooting
             FollowThrough, // Post-shoot tracking
-            Evade      // Future implementation
+            Evade // Future implementation
         }
 
         private bool _allowRedirect = true;
@@ -71,7 +71,7 @@ namespace IngameScript
         // State machine instead of state ring
         private Mode _currentMode = Mode.Idle;
         private ThirdsTimer _stateTimer;
-        
+
         // This file contains your actual script.
         //
         // You can either keep all your code here, or you can create separate
@@ -121,7 +121,7 @@ namespace IngameScript
         private ulong _totalTime;
         private int _travelTime;
         private Vector3D _waypoint = Vector3D.Zero; // Changed from Center to Waypoint
-        
+
         public Program()
         {
             Runtime.UpdateFrequency = UpdateFrequency.Update1;
@@ -182,6 +182,12 @@ namespace IngameScript
             _selector = new MySelector(kExposure, kSize, kThreat, _waypoint, this);
             _tolerance = _ini.Get("Settings", "Tolerance").ToDouble();
             _shootNScoot = _ini.Get("Settings", "ShootNScoot").ToBoolean();
+            _redirectTag = _ini.Get("Settings", "RedirectTag").ToString();
+            if (string.IsNullOrEmpty(_redirectTag)) _redirectTag = "TargetRedirect";
+            _allowRedirect = _ini.Get("Settings", "AllowRedirect").ToBoolean();
+            _display.AddDebugInfo(
+                $"Config read AllowRedirect: '{_ini.Get("Settings", "AllowRedirect").ToString()}' -> {_allowRedirect}");
+
             _ini.Clear();
             _tempTermBlocks.Clear();
             _tempTermBlocks = new List<IMyTerminalBlock>();
@@ -191,9 +197,6 @@ namespace IngameScript
                 _remoteControl);
             _thrustDriver = new MyThrustDriver(_controllers3D[0], GridTerminalSystem, _remoteControl);
             _comms = new DroneCommsObject(_channel, IGC);
-            _redirectTag = _ini.Get("Settings", "RedirectTag").ToString();
-            if (string.IsNullOrEmpty(_redirectTag)) _redirectTag = "TargetRedirect";
-            _allowRedirect = _ini.Get("Settings", "AllowRedirect").ToBoolean();
             _redirectListener = IGC.RegisterBroadcastListener(_redirectTag);
             GetWeapons();
         }
@@ -231,7 +234,7 @@ namespace IngameScript
         private void UpdateStateMachine()
         {
             var previousMode = _currentMode;
-            
+
             switch (_currentMode)
             {
                 case Mode.Idle:
@@ -244,8 +247,9 @@ namespace IngameScript
                     {
                         TransitionToState(Mode.Travel);
                     }
+
                     break;
-                    
+
                 case Mode.Travel:
                     // Transition conditions from Travel
                     if (!_hasWaypoint && _target.IsEmpty())
@@ -261,8 +265,9 @@ namespace IngameScript
                             TransitionToState(Mode.Lead);
                         }
                     }
+
                     break;
-                    
+
                 case Mode.Lead:
                     // Transition conditions from Lead
                     if (_target.IsEmpty())
@@ -273,8 +278,9 @@ namespace IngameScript
                     {
                         TransitionToState(Mode.Shoot);
                     }
+
                     break;
-                    
+
                 case Mode.Shoot:
                     // Transition conditions from Shoot
                     if (_target.IsEmpty())
@@ -285,8 +291,9 @@ namespace IngameScript
                     {
                         TransitionToState(Mode.FollowThrough);
                     }
+
                     break;
-                    
+
                 case Mode.FollowThrough:
                     // Transition conditions from FollowThrough
                     if (_target.IsEmpty())
@@ -305,9 +312,10 @@ namespace IngameScript
                             TransitionToState(Mode.Lead);
                         }
                     }
+
                     break;
             }
-            
+
             if (previousMode != _currentMode)
             {
                 _display.AddDebugInfo($"State changed: {previousMode} -> {_currentMode}");
@@ -323,10 +331,10 @@ namespace IngameScript
                     _shootOn = false;
                     break;
             }
-            
+
             // Reset timer
             _stateTimer?.Reset();
-            
+
             // Enter new state
             _currentMode = newMode;
             switch (newMode)
@@ -466,12 +474,12 @@ namespace IngameScript
         {
             // Minimal thrust to stop movement
             _thrustDriver.Load(Vector3D.Zero);
-            
+
             // Keep orientation stable
             var forward = _thrustDriver.ForwardBlock.WorldMatrix.Forward;
             var up = _thrustDriver.ForwardBlock.WorldMatrix.Up;
             _gyroDriver.Load(forward, up);
-            
+
             // Still check for targets
             LocateObjectives();
         }
@@ -754,7 +762,7 @@ namespace IngameScript
             // Aiming logic (keep existing)
             _leadPoint = Me.CubeGrid.GetPosition() - _targetPos;
             if (_jerkComp != 0)
-                _leadPoint += Math.Pow(vNmeRange.Length()   * _jerkComp, 3) * (1 / 6) * _jerkLpfVector;
+                _leadPoint += Math.Pow(vNmeRange.Length() * _jerkComp, 3) * (1 / 6) * _jerkLpfVector;
 
             var tangent = Vector3D.Normalize(_leadPoint);
             var normal = Vector3D.Zero;
@@ -1023,15 +1031,31 @@ namespace IngameScript
 
             _comms.ClearMessages();
 
+            _display.AddDebugInfo($"Redirect settings: tag='{_redirectTag}', allow={_allowRedirect}");
             // Handle target redirect messages
             while (_redirectListener.HasPendingMessage)
             {
                 var redirectMsg = _redirectListener.AcceptMessage();
+                _display.AddDebugInfo($"IGC: Tag='{redirectMsg.Tag}', Data={redirectMsg.Data}");
+
+                // Debug the condition check
+                var tagMatch = (redirectMsg.Tag == _redirectTag);
+                _display.AddDebugInfo($"Tag match: '{redirectMsg.Tag}' == '{_redirectTag}' = {tagMatch}");
+                _display.AddDebugInfo($"Allow redirect: {_allowRedirect}");
+
                 if (redirectMsg.Tag == _redirectTag && _allowRedirect)
                 {
                     var targetId = (long)redirectMsg.Data;
-                    _myWcApi.SetAiFocus(Me, targetId);
-                    _display.AddDebugInfo($"Target redirected to: {targetId}");
+                    _display.AddDebugInfo($"PROCESSING REDIRECT to {targetId}");
+
+                    var success = _myWcApi.SetAiFocus(Me, targetId);
+                    _display.AddDebugInfo($"SetAiFocus result: {success}");
+
+                    _priorityTarget = targetId;
+                }
+                else
+                {
+                    _display.AddDebugInfo($"REDIRECT IGNORED - tag match: {tagMatch}, allow: {_allowRedirect}");
                 }
             }
         }
